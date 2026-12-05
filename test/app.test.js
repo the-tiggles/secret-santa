@@ -72,7 +72,17 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/draw`, null, admin)).status, 409);
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Late', email: 'late@x.com' })).status, 409);
 
-  const mails = log.mock.calls.map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
+  // Resend all: same matches, everyone emailed again
+  const before = log.mock.calls.length;
+  const again = await call('POST', `/api/groups/${g.id}/resend`, { all: true }, admin);
+  assert.deepStrictEqual(again.body, { ok: true, sent: 3, failed: [] });
+  const resent = log.mock.calls.slice(before).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
+  assert.strictEqual(resent.length, 3);
+  const firstRound = log.mock.calls.slice(0, before).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
+  assert.deepStrictEqual(resent.slice().sort(), firstRound.slice().sort(), 'resend must not redraw names');
+  assert.strictEqual((await call('POST', `/api/groups/${g.id}/resend`, { all: true })).status, 403);
+
+  const mails = firstRound;
   assert.strictEqual(mails.length, 3);
   for (const name of people) {
     const mine = mails.find((m) => m.includes(`To: ${name.toLowerCase()}@x.com`));

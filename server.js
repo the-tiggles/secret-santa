@@ -258,11 +258,19 @@ app.post('/api/groups/:id/draw', withGroup, requireAdmin, async (req, res) => {
   res.json({ ok: true, sent, failed });
 });
 
-// Retry emails that failed during the draw
+// Retry emails that failed during the draw.
+// With { all: true }, re-send everyone's existing match (names are NOT redrawn).
 app.post('/api/groups/:id/resend', withGroup, requireAdmin, async (req, res) => {
   if (!req.group.drawnAt) throw new HttpError(400, 'Names have not been drawn yet.');
-  const { failed } = await sendPending(req.group.id);
-  res.json({ ok: true, failed });
+  if (req.body?.all === true) {
+    if (sending.has(req.group.id)) throw new HttpError(409, 'Emails are already being sent for this group.');
+    await mutate(req, (g) => {
+      for (const p of g.participants) p.emailSent = false;
+      return true;
+    });
+  }
+  const { sent, failed } = await sendPending(req.group.id);
+  res.json({ ok: true, sent, failed });
 });
 
 // ---------- pages ----------

@@ -38,6 +38,7 @@
       <p class="msg error hidden" id="smtp-warning">Email isn't configured on the server (set BREVO_API_KEY or SMTP_HOST), so match emails will only be printed to the server console.</p>
       <button type="button" class="full" id="draw-btn">🎲 Start the draw</button>
       <button type="button" class="full secondary hidden" id="resend-btn">Retry failed emails</button>
+      <button type="button" class="full secondary hidden" id="resend-all-btn">Resend all emails</button>
       <div id="draw-msg" class="msg"></div>
     </section>
   </div>
@@ -104,6 +105,7 @@
       drawBtn.classList.add('hidden');
       $('#draw-hint').textContent = `Names were drawn on ${new Date(g.drawnAt).toLocaleString()}.`;
       $('#resend-btn').classList.toggle('hidden', g.participants.every((p) => p.emailSent));
+      $('#resend-all-btn').classList.remove('hidden');
     } else {
       drawBtn.disabled = g.participants.length < 2;
       drawBtn.title = drawBtn.disabled ? 'You need at least 2 participants' : '';
@@ -150,6 +152,27 @@
       showMsg($('#draw-msg'), err.message);
     }
     e.target.disabled = false;
+    load();
+  });
+
+  $('#resend-all-btn').addEventListener('click', async (e) => {
+    const count = $('#count').textContent;
+    if (!confirm(`Email all ${count} people their match again? Everyone keeps the same person — names are not redrawn.`)) return;
+    const btn = e.target;
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      const r = await api('POST', `/api/groups/${groupId}/resend`, { all: true }, auth);
+      showMsg($('#draw-msg'),
+        r.failed.length
+          ? `${r.sent} emails re-sent, but these failed: ${r.failed.join(', ')}. Use "Retry failed emails".`
+          : `📨 All ${r.sent} emails re-sent.`,
+        r.failed.length ? 'error' : 'ok');
+    } catch (err) {
+      showMsg($('#draw-msg'), err.message);
+    }
+    btn.disabled = false;
+    btn.textContent = 'Resend all emails';
     load();
   });
 
