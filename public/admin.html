@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secret Santa — Organizer</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1><a href="/">🎅 Secret Santa</a></h1>
+    <p id="group-title">Organizer dashboard</p>
+  </header>
+
+  <div id="load-msg" class="msg"></div>
+
+  <div id="dash" class="hidden">
+    <section class="card">
+      <h2>Invite people</h2>
+      <p class="hint">Share the group ID <strong id="gid"></strong> or this link:</p>
+      <div class="linkbox">
+        <input type="text" id="invite-link" readonly>
+        <button type="button" class="secondary" id="copy-invite">Copy</button>
+      </div>
+      <p class="hint" style="margin-bottom:0">Taking part yourself? <a id="self-link" href="#">Add yourself to the group →</a></p>
+    </section>
+
+    <section class="card">
+      <h2>Participants <span class="badge" id="count">0</span></h2>
+      <ul class="people" id="people"></ul>
+      <p class="hint" id="no-people">Nobody has joined yet.</p>
+    </section>
+
+    <section class="card" id="draw-card">
+      <h2>Draw names</h2>
+      <p class="hint" id="draw-hint">When everyone has joined, start the draw. Each person is emailed who they're buying for, along with that person's gift ideas. Nobody draws themselves, and you won't see the matches either, so you can play too.</p>
+      <p class="msg error hidden" id="smtp-warning">Email isn't configured on the server (SMTP_HOST is not set), so match emails will only be printed to the server console.</p>
+      <button type="button" class="full" id="draw-btn">🎲 Start the draw</button>
+      <button type="button" class="full secondary hidden" id="resend-btn">Retry failed emails</button>
+      <div id="draw-msg" class="msg"></div>
+    </section>
+  </div>
+</main>
+
+<script src="/common.js"></script>
+<script>
+  const groupId = groupIdFromPath();
+
+  // Accept the key from the URL hash once, remember it, then tidy the URL.
+  const hashKey = new URLSearchParams(location.hash.slice(1)).get('key');
+  if (hashKey) {
+    saved.setAdminKey(groupId, hashKey);
+    history.replaceState(null, '', location.pathname);
+  }
+  const adminKey = saved.adminKey(groupId);
+  const auth = { 'x-admin-key': adminKey || '' };
+
+  function render(g) {
+    $('#group-title').textContent = `${g.name} · Organizer dashboard`;
+    $('#gid').textContent = g.id;
+    $('#invite-link').value = `${location.origin}/g/${g.id}`;
+    $('#self-link').href = `/g/${g.id}`;
+    $('#count').textContent = g.participants.length;
+    $('#no-people').classList.toggle('hidden', g.participants.length > 0);
+    $('#smtp-warning').classList.toggle('hidden', g.smtpConfigured);
+
+    const ul = $('#people');
+    ul.replaceChildren();
+    for (const p of g.participants) {
+      const li = document.createElement('li');
+      const info = document.createElement('div');
+      const name = document.createElement('div');
+      name.textContent = p.name;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `${p.email} · ${p.itemCount} gift idea${p.itemCount === 1 ? '' : 's'}`;
+      info.append(name, meta);
+      li.append(info);
+
+      if (g.drawn) {
+        const badge = document.createElement('span');
+        badge.className = p.emailSent ? 'badge' : 'badge red';
+        badge.textContent = p.emailSent ? 'Emailed' : 'Not sent';
+        li.append(badge);
+      } else {
+        const rm = document.createElement('button');
+        rm.className = 'link';
+        rm.textContent = 'Remove';
+        rm.addEventListener('click', async () => {
+          if (!confirm(`Remove ${p.name} from the group?`)) return;
+          try {
+            await api('DELETE', `/api/groups/${groupId}/participants/${p.id}`, null, auth);
+            load();
+          } catch (err) { showMsg($('#draw-msg'), err.message); }
+        });
+        li.append(rm);
+      }
+      ul.append(li);
+    }
+
+    const drawBtn = $('#draw-btn');
+    if (g.drawn) {
+      drawBtn.classList.add('hidden');
+      $('#draw-hint').textContent = `Names were drawn on ${new Date(g.drawnAt).toLocaleString()}.`;
+      $('#resend-btn').classList.toggle('hidden', g.participants.every((p) => p.emailSent));
+    } else {
+      drawBtn.disabled = g.participants.length < 2;
+      drawBtn.title = drawBtn.disabled ? 'You need at least 2 participants' : '';
+    }
+  }
+
+  async function load() {
+    try {
+      const g = await api('GET', `/api/groups/${encodeURIComponent(groupId)}/admin`, null, auth);
+      render(g);
+      $('#dash').classList.remove('hidden');
+    } catch (err) {
+      showMsg($('#load-msg'), adminKey ? err.message : 'Open this page with your private organizer link to manage the group.');
+    }
+  }
+
+  $('#copy-invite').addEventListener('click', (e) => copyField($('#invite-link'), e.target));
+
+  $('#draw-btn').addEventListener('click', async (e) => {
+    const count = $('#count').textContent;
+    if (!confirm(`Draw names for ${count} people and email everyone now? This can't be undone, and no one can join afterwards.`)) return;
+    e.target.disabled = true;
+    e.target.textContent = 'Drawing & sending emails…';
+    try {
+      const r = await api('POST', `/api/groups/${groupId}/draw`, null, auth);
+      showMsg($('#draw-msg'),
+        r.failed.length
+          ? `Names drawn. ${r.sent} emails sent, but these failed: ${r.failed.join(', ')}. Use "Retry failed emails".`
+          : `🎉 Names drawn! ${r.sent} emails sent.`,
+        r.failed.length ? 'error' : 'ok');
+    } catch (err) {
+      showMsg($('#draw-msg'), err.message);
+      e.target.textContent = '🎲 Start the draw';
+    }
+    load();
+  });
+
+  $('#resend-btn').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await api('POST', `/api/groups/${groupId}/resend`, null, auth);
+      showMsg($('#draw-msg'), r.failed.length ? `Still failing: ${r.failed.join(', ')}` : 'All emails sent!', r.failed.length ? 'error' : 'ok');
+    } catch (err) {
+      showMsg($('#draw-msg'), err.message);
+    }
+    e.target.disabled = false;
+    load();
+  });
+
+  load();
+</script>
+</body>
+</html>

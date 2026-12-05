@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secret Santa</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>🎅 Secret Santa</h1>
+    <p>Draw names, share wish lists, keep it a secret.</p>
+  </header>
+
+  <section class="card" id="join-card">
+    <h2>Join a group</h2>
+    <p class="hint">Enter the group ID your organizer shared with you.</p>
+    <form id="join-form" class="row">
+      <input type="text" id="join-id" class="code" placeholder="ABC234" maxlength="6" autocomplete="off" required>
+      <button type="submit">Join</button>
+    </form>
+    <div id="join-msg" class="msg"></div>
+  </section>
+
+  <p class="divider">— or —</p>
+
+  <section class="card" id="create-card">
+    <h2>Start a new group</h2>
+    <p class="hint">You'll get a group ID to share, plus a private organizer link for running the draw.</p>
+    <form id="create-form">
+      <label for="group-name">Group name</label>
+      <input type="text" id="group-name" placeholder="The Smith Family 2026" maxlength="100">
+      <button type="submit" class="full green">Create group</button>
+    </form>
+    <div id="create-msg" class="msg"></div>
+  </section>
+
+  <section class="card hidden" id="created-card">
+    <h2>🎉 Group created!</h2>
+    <p>Share this group ID with everyone taking part:</p>
+    <div class="codebox" id="new-id"></div>
+
+    <label>Invite link</label>
+    <div class="linkbox">
+      <input type="text" id="invite-link" readonly>
+      <button type="button" class="secondary" id="copy-invite">Copy</button>
+    </div>
+
+    <label>Your private organizer link</label>
+    <p class="hint">Keep this to yourself — it's the only way to start the draw. It's also saved in this browser.</p>
+    <div class="linkbox">
+      <input type="text" id="admin-link" readonly>
+      <button type="button" class="secondary" id="copy-admin">Copy</button>
+    </div>
+
+    <button type="button" class="full" id="continue">Continue: add yourself to the group</button>
+  </section>
+</main>
+
+<script src="/common.js"></script>
+<script>
+  $('#join-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = $('#join-id').value.trim().toUpperCase();
+    try {
+      await api('GET', `/api/groups/${encodeURIComponent(id)}`);
+      location.href = `/g/${id}`;
+    } catch (err) {
+      showMsg($('#join-msg'), err.message);
+    }
+  });
+
+  let newGroupId;
+  $('#create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.submitter;
+    btn.disabled = true;
+    try {
+      const g = await api('POST', '/api/groups', { name: $('#group-name').value });
+      newGroupId = g.id;
+      saved.setAdminKey(g.id, g.adminKey);
+      $('#new-id').textContent = g.id;
+      $('#invite-link').value = `${location.origin}/g/${g.id}`;
+      $('#admin-link').value = `${location.origin}/g/${g.id}/admin#key=${g.adminKey}`;
+      $('#join-card').classList.add('hidden');
+      $('#create-card').classList.add('hidden');
+      document.querySelector('.divider').classList.add('hidden');
+      $('#created-card').classList.remove('hidden');
+    } catch (err) {
+      showMsg($('#create-msg'), err.message);
+      btn.disabled = false;
+    }
+  });
+
+  $('#copy-invite').addEventListener('click', (e) => copyField($('#invite-link'), e.target));
+  $('#copy-admin').addEventListener('click', (e) => copyField($('#admin-link'), e.target));
+  $('#continue').addEventListener('click', () => (location.href = `/g/${newGroupId}`));
+</script>
+</body>
+</html>

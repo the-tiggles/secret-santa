@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secret Santa — Group</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1><a href="/">🎅 Secret Santa</a></h1>
+    <p id="group-title">Loading…</p>
+  </header>
+
+  <div id="load-msg" class="msg"></div>
+
+  <section class="card hidden" id="organizer-card">
+    <p style="margin:0">You're the organizer of this group. <a href="#" id="manage-link">Manage group &amp; start the draw →</a></p>
+  </section>
+
+  <section class="card hidden" id="drawn-card">
+    <h2>🎁 Names have been drawn!</h2>
+    <p>Check your email to find out who you're buying for. Entries for this group are now locked.</p>
+  </section>
+
+  <section class="card hidden" id="form-card">
+    <h2 id="form-heading">Join this group</h2>
+    <p class="hint" id="form-hint">Whoever draws your name will get your gift ideas by email when the organizer runs the draw.</p>
+    <form id="me-form">
+      <label for="name">Your name</label>
+      <input type="text" id="name" maxlength="80" required autocomplete="name">
+
+      <label for="email">Your email</label>
+      <input type="email" id="email" maxlength="254" required autocomplete="email">
+
+      <label for="item">Gift ideas</label>
+      <div class="row">
+        <input type="text" id="item" maxlength="200" placeholder="e.g. Cozy wool socks, size M">
+        <button type="button" class="secondary" id="add-item">Add</button>
+      </div>
+      <ul class="items" id="items"></ul>
+      <p class="hint" id="no-items">No ideas yet. Add a few to help your Secret Santa!</p>
+
+      <button type="submit" class="full green" id="save-btn">Join group</button>
+    </form>
+    <div id="form-msg" class="msg"></div>
+    <p class="hidden" id="leave-wrap" style="text-align:center;margin:14px 0 0">
+      <button type="button" class="link" id="leave-btn">Leave this group</button>
+    </p>
+  </section>
+
+  <footer>Group ID: <strong id="footer-id"></strong> · <a href="/">Home</a></footer>
+</main>
+
+<script src="/common.js"></script>
+<script>
+  const groupId = groupIdFromPath();
+  const MAX_ITEMS = 20;
+  let wishlist = [];
+  let joined = false;
+
+  $('#footer-id').textContent = groupId;
+
+  function renderItems() {
+    const ul = $('#items');
+    ul.replaceChildren();
+    wishlist.forEach((text, idx) => {
+      const li = document.createElement('li');
+      const span = document.createElement('span');
+      span.textContent = text;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'link';
+      rm.textContent = 'Remove';
+      rm.addEventListener('click', () => { wishlist.splice(idx, 1); renderItems(); });
+      li.append(span, rm);
+      ul.append(li);
+    });
+    $('#no-items').classList.toggle('hidden', wishlist.length > 0);
+    $('#add-item').disabled = wishlist.length >= MAX_ITEMS;
+  }
+
+  function addItem() {
+    const v = $('#item').value.trim();
+    if (!v || wishlist.length >= MAX_ITEMS) return;
+    wishlist.push(v);
+    $('#item').value = '';
+    $('#item').focus();
+    renderItems();
+  }
+
+  function setJoinedMode(isJoined) {
+    joined = isJoined;
+    $('#form-heading').textContent = isJoined ? "You're in! ✅" : 'Join this group';
+    $('#form-hint').textContent = isJoined
+      ? 'You can update your details and gift ideas any time until the names are drawn.'
+      : 'Whoever draws your name will get your gift ideas by email when the organizer runs the draw.';
+    $('#save-btn').textContent = isJoined ? 'Save changes' : 'Join group';
+    $('#leave-wrap').classList.toggle('hidden', !isJoined);
+  }
+
+  $('#add-item').addEventListener('click', addItem);
+  $('#item').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addItem(); }
+  });
+
+  $('#me-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    // Include anything typed in the item box but not yet added.
+    if ($('#item').value.trim()) addItem();
+    const body = { name: $('#name').value, email: $('#email').value, wishlist };
+    const btn = $('#save-btn');
+    btn.disabled = true;
+    try {
+      if (joined) {
+        await api('PUT', `/api/groups/${groupId}/me`, body, { 'x-participant-token': saved.myToken(groupId) });
+        showMsg($('#form-msg'), 'Saved! 🎄', 'ok');
+      } else {
+        const res = await api('POST', `/api/groups/${groupId}/participants`, body);
+        saved.setMyToken(groupId, res.token);
+        setJoinedMode(true);
+        showMsg($('#form-msg'), "You've joined! You'll get an email once the names are drawn.", 'ok');
+      }
+    } catch (err) {
+      showMsg($('#form-msg'), err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#leave-btn').addEventListener('click', async () => {
+    if (!confirm('Leave this group? Your details and gift ideas will be removed.')) return;
+    try {
+      await api('DELETE', `/api/groups/${groupId}/me`, null, { 'x-participant-token': saved.myToken(groupId) });
+      saved.clearMyToken(groupId);
+      $('#me-form').reset();
+      wishlist = [];
+      renderItems();
+      setJoinedMode(false);
+      showMsg($('#form-msg'), 'You have left the group.', 'ok');
+    } catch (err) {
+      showMsg($('#form-msg'), err.message);
+    }
+  });
+
+  (async function init() {
+    let group;
+    try {
+      group = await api('GET', `/api/groups/${encodeURIComponent(groupId)}`);
+    } catch (err) {
+      $('#group-title').textContent = '';
+      showMsg($('#load-msg'), err.message);
+      return;
+    }
+    $('#group-title').textContent = `${group.name} · ${group.participantCount} joined`;
+    document.title = `Secret Santa — ${group.name}`;
+
+    const adminKey = saved.adminKey(groupId);
+    if (adminKey) {
+      $('#organizer-card').classList.remove('hidden');
+      $('#manage-link').href = `/g/${groupId}/admin#key=${adminKey}`;
+    }
+
+    if (group.drawn) {
+      $('#drawn-card').classList.remove('hidden');
+      return;
+    }
+
+    const token = saved.myToken(groupId);
+    if (token) {
+      try {
+        const { participant } = await api('GET', `/api/groups/${groupId}/me`, null, { 'x-participant-token': token });
+        $('#name').value = participant.name;
+        $('#email').value = participant.email;
+        wishlist = participant.wishlist.slice();
+        setJoinedMode(true);
+      } catch {
+        saved.clearMyToken(groupId); // removed by organizer, or stale
+      }
+    }
+    renderItems();
+    $('#form-card').classList.remove('hidden');
+  })();
+</script>
+</body>
+</html>
