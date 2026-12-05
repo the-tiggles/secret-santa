@@ -81,7 +81,11 @@ async function sendViaBrevo({ to, toName, subject, text, html }) {
     const body = await res.json().catch(() => ({}));
     throw new Error(`Brevo ${res.status}: ${body.message || res.statusText}`);
   }
-  return res.json();
+  const body = await res.json().catch(() => ({}));
+  // Brevo accepting a message doesn't mean it was delivered. Search this ID in
+  // Brevo > Transactional > Logs to see what happened to it next.
+  console.log(`Brevo accepted email to ${to} (messageId ${body.messageId || 'unknown'})`);
+  return body;
 }
 
 module.exports = { sendAssignment, emailMode, parseAddress };
