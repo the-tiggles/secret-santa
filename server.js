@@ -91,9 +91,13 @@ app.post('/api/groups', (req, res) => {
   res.status(201).json({ ...publicGroup(group), adminKey: group.adminKey });
 });
 
-// Look up a group (used by "join")
+// Look up a group (used by "join" and the group page's member list).
+// Names only: emails and gift ideas stay private.
 app.get('/api/groups/:id', withGroup, (req, res) => {
-  res.json(publicGroup(req.group));
+  res.json({
+    ...publicGroup(req.group),
+    members: req.group.participants.map((p) => ({ id: p.id, name: p.name })),
+  });
 });
 
 // Join a group

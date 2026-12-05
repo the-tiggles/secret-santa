@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<main>
+<main class="wide">
   <header>
     <h1><a href="/">🎅 Secret Santa</a></h1>
     <p id="group-title">Loading…</p>
@@ -15,6 +15,8 @@
 
   <div id="load-msg" class="msg"></div>
 
+  <div class="layout">
+  <div>
   <section class="card hidden" id="organizer-card">
     <p style="margin:0">You're the organizer of this group. <a href="#" id="manage-link">Manage group &amp; start the draw →</a></p>
   </section>
@@ -49,6 +51,14 @@
       <button type="button" class="link" id="leave-btn">Leave this group</button>
     </p>
   </section>
+  </div>
+
+  <aside class="card sidebar hidden" id="members-card">
+    <h2>Who's in <span class="badge" id="member-count">0</span></h2>
+    <ul class="members" id="members"></ul>
+    <p class="hint" id="no-members" style="margin-bottom:0">Nobody has joined yet. Be the first!</p>
+  </aside>
+  </div>
 
   <footer>Group ID: <strong id="footer-id"></strong> · <a href="/">Home</a></footer>
 </main>
@@ -59,8 +69,47 @@
   const MAX_ITEMS = 20;
   let wishlist = [];
   let joined = false;
+  let myId = null;
 
   $('#footer-id').textContent = groupId;
+
+  function initials(name) {
+    const parts = name.trim().split(/\s+/);
+    return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
+  }
+
+  function renderGroup(group) {
+    $('#group-title').textContent = `${group.name} · ${group.participantCount} joined`;
+    document.title = `Secret Santa — ${group.name}`;
+    $('#member-count').textContent = group.members.length;
+    $('#no-members').classList.toggle('hidden', group.members.length > 0);
+    const ul = $('#members');
+    ul.replaceChildren();
+    for (const m of group.members) {
+      const li = document.createElement('li');
+      if (m.id === myId) li.className = 'me';
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      avatar.textContent = initials(m.name);
+      const name = document.createElement('span');
+      name.textContent = m.name;
+      li.append(avatar, name);
+      if (m.id === myId) {
+        const you = document.createElement('span');
+        you.className = 'you';
+        you.textContent = '(you)';
+        li.append(you);
+      }
+      ul.append(li);
+    }
+    $('#members-card').classList.remove('hidden');
+  }
+
+  async function refreshGroup() {
+    try {
+      renderGroup(await api('GET', `/api/groups/${encodeURIComponent(groupId)}`));
+    } catch { /* keep showing the last list */ }
+  }
 
   function renderItems() {
     const ul = $('#items');
@@ -116,10 +165,13 @@
       if (joined) {
         await api('PUT', `/api/groups/${groupId}/me`, body, { 'x-participant-token': saved.myToken(groupId) });
         showMsg($('#form-msg'), 'Saved! 🎄', 'ok');
+        refreshGroup();
       } else {
         const res = await api('POST', `/api/groups/${groupId}/participants`, body);
         saved.setMyToken(groupId, res.token);
+        myId = res.participant.id;
         setJoinedMode(true);
+        refreshGroup();
         showMsg($('#form-msg'), "You've joined! You'll get an email once the names are drawn.", 'ok');
       }
     } catch (err) {
@@ -134,6 +186,8 @@
     try {
       await api('DELETE', `/api/groups/${groupId}/me`, null, { 'x-participant-token': saved.myToken(groupId) });
       saved.clearMyToken(groupId);
+      myId = null;
+      refreshGroup();
       $('#me-form').reset();
       wishlist = [];
       renderItems();
@@ -153,8 +207,6 @@
       showMsg($('#load-msg'), err.message);
       return;
     }
-    $('#group-title').textContent = `${group.name} · ${group.participantCount} joined`;
-    document.title = `Secret Santa — ${group.name}`;
 
     const adminKey = saved.adminKey(groupId);
     if (adminKey) {
@@ -162,22 +214,31 @@
       $('#manage-link').href = `/g/${groupId}/admin#key=${adminKey}`;
     }
 
+    // Look up our own entry first so the sidebar can mark "(you)".
+    const token = saved.myToken(groupId);
+    let me = null;
+    if (token) {
+      try {
+        ({ participant: me } = await api('GET', `/api/groups/${groupId}/me`, null, { 'x-participant-token': token }));
+        myId = me.id;
+      } catch {
+        saved.clearMyToken(groupId); // removed by organizer, or stale
+      }
+    }
+    renderGroup(group);
+    // Pick up new members when the person comes back to this tab.
+    window.addEventListener('focus', refreshGroup);
+
     if (group.drawn) {
       $('#drawn-card').classList.remove('hidden');
       return;
     }
 
-    const token = saved.myToken(groupId);
-    if (token) {
-      try {
-        const { participant } = await api('GET', `/api/groups/${groupId}/me`, null, { 'x-participant-token': token });
-        $('#name').value = participant.name;
-        $('#email').value = participant.email;
-        wishlist = participant.wishlist.slice();
-        setJoinedMode(true);
-      } catch {
-        saved.clearMyToken(groupId); // removed by organizer, or stale
-      }
+    if (me) {
+      $('#name').value = me.name;
+      $('#email').value = me.email;
+      wishlist = me.wishlist.slice();
+      setJoinedMode(true);
     }
     renderItems();
     $('#form-card').classList.remove('hidden');

@@ -48,6 +48,10 @@ test('full flow: create, join, edit, draw', async (t) => {
     assert.strictEqual(r.status, 201);
     tokens.push(r.body.token);
   }
+  const pub = (await call('GET', `/api/groups/${g.id}`)).body;
+  assert.deepStrictEqual(pub.members.map((m) => m.name), people);
+  assert.ok(!JSON.stringify(pub).includes('@x.com'), 'public lookup must not expose emails');
+  assert.ok(!JSON.stringify(pub).includes('socks'), 'public lookup must not expose wishlists');
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Dup', email: 'ANN@x.com' })).status, 409);
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Bad', email: 'nope' })).status, 400);
 

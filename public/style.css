@@ -116,6 +116,27 @@ ul.people .meta { color: var(--muted); font-size: 0.88rem; }
 .badge { display: inline-block; font-size: 0.8rem; padding: 2px 8px; border-radius: 999px; background: #e8f4ec; color: var(--green); font-weight: 600; }
 .badge.red { background: #fdecec; color: var(--red-dark); }
 
+/* Group page: form + member sidebar */
+main.wide { max-width: 920px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 20px; align-items: start; }
+.sidebar { position: sticky; top: 20px; }
+.sidebar h2 { display: flex; align-items: center; gap: 8px; }
+ul.members { list-style: none; padding: 0; margin: 12px 0 0; }
+ul.members li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+ul.members li:last-child { border-bottom: 0; }
+ul.members .avatar {
+  flex: none; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--green); color: #fff; font-weight: 700; font-size: 0.85rem;
+}
+ul.members li.me .avatar { background: var(--red); }
+ul.members .you { color: var(--muted); font-size: 0.85rem; }
+
+@media (max-width: 760px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { position: static; }
+}
+
 .hidden { display: none !important; }
 footer { text-align: center; color: var(--muted); font-size: 0.85rem; }
 footer a { color: var(--muted); }
