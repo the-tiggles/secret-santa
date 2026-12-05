@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const express = require('express');
 const store = require('./src/store');
 const { drawNames } = require('./src/draw');
-const { sendAssignment, smtpConfigured } = require('./src/mailer');
+const { sendAssignment, emailMode } = require('./src/mailer');
 
 const app = express();
 app.use(express.json({ limit: '50kb' }));
@@ -15,12 +15,19 @@ const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid c
 
 // ---------- helpers ----------
 
-function newGroupId() {
-  let id;
-  do {
-    id = Array.from({ length: 6 }, () => ID_ALPHABET[crypto.randomInt(ID_ALPHABET.length)]).join('');
-  } while (store.getGroup(id));
-  return id;
+// Thrown inside route logic (including inside store.update, which then saves nothing).
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function newGroupId() {
+  for (;;) {
+    const id = Array.from({ length: 6 }, () => ID_ALPHABET[crypto.randomInt(ID_ALPHABET.length)]).join('');
+    if (!(await store.get(id))) return id;
+  }
 }
 
 const token = () => crypto.randomBytes(24).toString('hex');
@@ -55,10 +62,12 @@ function ownView(p) {
   return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist };
 }
 
-// Loads the group or responds 404.
-function withGroup(req, res, next) {
-  const group = store.getGroup(req.params.id);
-  if (!group) return res.status(404).json({ error: 'Group not found. Check the ID and try again.' });
+const NOT_FOUND = 'Group not found. Check the ID and try again.';
+
+// Loads a snapshot of the group for reads and permission checks.
+async function withGroup(req, res, next) {
+  const group = await store.get(req.params.id);
+  if (!group) return res.status(404).json({ error: NOT_FOUND });
   req.group = group;
   next();
 }
@@ -70,24 +79,42 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+// Change a group under a lock. fn may throw HttpError to reject the change.
+async function mutate(req, fn) {
+  const result = await store.update(req.params.id, fn);
+  if (result === undefined) throw new HttpError(404, NOT_FOUND);
+  return result;
+}
+
 function findByToken(group, t) {
   return group.participants.find((p) => safeEqual(p.token, t)) || null;
+}
+
+function requireMe(group, req) {
+  const me = findByToken(group, req.get('x-participant-token'));
+  if (!me) throw new HttpError(404, 'Not found.');
+  return me;
+}
+
+function requireValid(body) {
+  const data = validateParticipant(body);
+  if (data.error) throw new HttpError(400, data.error);
+  return data;
 }
 
 // ---------- API ----------
 
 // Create a group
-app.post('/api/groups', (req, res) => {
-  const name = cleanText(req.body.name, 100) || 'Secret Santa';
+app.post('/api/groups', async (req, res) => {
   const group = {
-    id: newGroupId(),
-    name,
+    id: await newGroupId(),
+    name: cleanText(req.body?.name, 100) || 'Secret Santa',
     adminKey: token(),
     createdAt: new Date().toISOString(),
     drawnAt: null,
     participants: [],
   };
-  store.addGroup(group);
+  await store.create(group);
   res.status(201).json({ ...publicGroup(group), adminKey: group.adminKey });
 });
 
@@ -101,60 +128,54 @@ app.get('/api/groups/:id', withGroup, (req, res) => {
 });
 
 // Join a group
-app.post('/api/groups/:id/participants', withGroup, (req, res) => {
-  const { group } = req;
-  if (group.drawnAt) return res.status(409).json({ error: 'Names have already been drawn for this group.' });
-  const data = validateParticipant(req.body);
-  if (data.error) return res.status(400).json({ error: data.error });
-  if (group.participants.some((p) => p.email === data.email)) {
-    return res.status(409).json({
-      error: 'That email has already joined this group. Use the browser you joined from to edit, or ask the organizer to remove you.',
-    });
-  }
-  const participant = {
-    id: crypto.randomUUID(),
-    token: token(),
-    ...data,
-    joinedAt: new Date().toISOString(),
-    assignedTo: null,
-    emailSent: false,
-  };
-  group.participants.push(participant);
-  store.save();
+app.post('/api/groups/:id/participants', async (req, res) => {
+  const data = requireValid(req.body || {});
+  const participant = await mutate(req, (group) => {
+    if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
+    if (group.participants.some((p) => p.email === data.email)) {
+      throw new HttpError(409, 'That email has already joined this group. Use the browser you joined from to edit, or ask the organizer to remove you.');
+    }
+    const p = {
+      id: crypto.randomUUID(),
+      token: token(),
+      ...data,
+      joinedAt: new Date().toISOString(),
+      assignedTo: null,
+      emailSent: false,
+    };
+    group.participants.push(p);
+    return p;
+  });
   res.status(201).json({ participant: ownView(participant), token: participant.token });
 });
 
 // Get my own entry (identified by the token saved in the browser)
 app.get('/api/groups/:id/me', withGroup, (req, res) => {
-  const me = findByToken(req.group, req.get('x-participant-token'));
-  if (!me) return res.status(404).json({ error: 'Not found.' });
-  res.json({ participant: ownView(me) });
+  res.json({ participant: ownView(requireMe(req.group, req)) });
 });
 
 // Update my own entry
-app.put('/api/groups/:id/me', withGroup, (req, res) => {
-  const { group } = req;
-  const me = findByToken(group, req.get('x-participant-token'));
-  if (!me) return res.status(404).json({ error: 'Not found.' });
-  if (group.drawnAt) return res.status(409).json({ error: 'Names have already been drawn — entries are locked.' });
-  const data = validateParticipant(req.body);
-  if (data.error) return res.status(400).json({ error: data.error });
-  if (group.participants.some((p) => p !== me && p.email === data.email)) {
-    return res.status(409).json({ error: 'Someone else in this group already uses that email.' });
-  }
-  Object.assign(me, data);
-  store.save();
+app.put('/api/groups/:id/me', async (req, res) => {
+  const data = requireValid(req.body || {});
+  const me = await mutate(req, (group) => {
+    const me = requireMe(group, req);
+    if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn — entries are locked.');
+    if (group.participants.some((p) => p !== me && p.email === data.email)) {
+      throw new HttpError(409, 'Someone else in this group already uses that email.');
+    }
+    return Object.assign(me, data);
+  });
   res.json({ participant: ownView(me) });
 });
 
 // Leave the group
-app.delete('/api/groups/:id/me', withGroup, (req, res) => {
-  const { group } = req;
-  const me = findByToken(group, req.get('x-participant-token'));
-  if (!me) return res.status(404).json({ error: 'Not found.' });
-  if (group.drawnAt) return res.status(409).json({ error: 'Names have already been drawn — you can no longer leave.' });
-  group.participants = group.participants.filter((p) => p !== me);
-  store.save();
+app.delete('/api/groups/:id/me', async (req, res) => {
+  await mutate(req, (group) => {
+    const me = requireMe(group, req);
+    if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn — you can no longer leave.');
+    group.participants = group.participants.filter((p) => p !== me);
+    return true;
+  });
   res.status(204).end();
 });
 
@@ -165,7 +186,7 @@ app.get('/api/groups/:id/admin', withGroup, requireAdmin, (req, res) => {
   res.json({
     ...publicGroup(g),
     drawnAt: g.drawnAt,
-    smtpConfigured,
+    emailConfigured: emailMode !== 'console',
     // Deliberately excludes who drew whom, so the organizer can play too.
     participants: g.participants.map((p) => ({
       id: p.id,
@@ -177,61 +198,70 @@ app.get('/api/groups/:id/admin', withGroup, requireAdmin, (req, res) => {
   });
 });
 
-app.delete('/api/groups/:id/participants/:pid', withGroup, requireAdmin, (req, res) => {
-  const g = req.group;
-  if (g.drawnAt) return res.status(409).json({ error: 'Names have already been drawn.' });
-  const before = g.participants.length;
-  g.participants = g.participants.filter((p) => p.id !== req.params.pid);
-  if (g.participants.length === before) return res.status(404).json({ error: 'Participant not found.' });
-  store.save();
+app.delete('/api/groups/:id/participants/:pid', withGroup, requireAdmin, async (req, res) => {
+  await mutate(req, (g) => {
+    if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn.');
+    const before = g.participants.length;
+    g.participants = g.participants.filter((p) => p.id !== req.params.pid);
+    if (g.participants.length === before) throw new HttpError(404, 'Participant not found.');
+    return true;
+  });
   res.status(204).end();
 });
 
-async function sendPending(group) {
-  const byId = new Map(group.participants.map((p) => [p.id, p]));
-  const failed = [];
-  for (const giver of group.participants) {
-    if (giver.emailSent) continue;
-    try {
-      await sendAssignment({ group, giver, receiver: byId.get(giver.assignedTo) });
-      giver.emailSent = true;
-    } catch (err) {
-      console.error(`Failed to email ${giver.email}:`, err.message);
-      failed.push(giver.name);
+// Emails everyone who hasn't been emailed yet. Sending happens outside the
+// database lock; each success is recorded straight away so a retry never double-sends.
+const sending = new Set();
+async function sendPending(groupId) {
+  if (sending.has(groupId)) throw new HttpError(409, 'Emails are already being sent for this group.');
+  sending.add(groupId);
+  try {
+    const group = await store.get(groupId);
+    const byId = new Map(group.participants.map((p) => [p.id, p]));
+    const failed = [];
+    let sent = 0;
+    for (const giver of group.participants) {
+      if (giver.emailSent) continue;
+      try {
+        await sendAssignment({ group, giver, receiver: byId.get(giver.assignedTo) });
+        await store.update(groupId, (g) => {
+          const p = g.participants.find((x) => x.id === giver.id);
+          if (p) p.emailSent = true;
+          return true;
+        });
+        sent++;
+      } catch (err) {
+        console.error(`Failed to email ${giver.email}:`, err.message);
+        failed.push(giver.name);
+      }
     }
-    store.save();
+    return { sent, failed };
+  } finally {
+    sending.delete(groupId);
   }
-  return failed;
 }
 
-const drawing = new Set(); // guards against a double-click starting two draws
-
 app.post('/api/groups/:id/draw', withGroup, requireAdmin, async (req, res) => {
-  const g = req.group;
-  if (g.drawnAt) return res.status(409).json({ error: 'Names have already been drawn for this group.' });
-  if (g.participants.length < 2) return res.status(400).json({ error: 'You need at least 2 participants to draw names.' });
-  if (drawing.has(g.id)) return res.status(409).json({ error: 'A draw is already in progress.' });
-  drawing.add(g.id);
-  try {
+  // The row lock makes a double-click safe: the second request sees drawnAt and stops.
+  await mutate(req, (g) => {
+    if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
+    if (g.participants.length < 2) throw new HttpError(400, 'You need at least 2 participants to draw names.');
     const pairs = drawNames(g.participants.map((p) => p.id));
     for (const p of g.participants) {
       p.assignedTo = pairs.get(p.id);
       p.emailSent = false;
     }
     g.drawnAt = new Date().toISOString();
-    store.save();
-    const failed = await sendPending(g);
-    res.json({ ok: true, sent: g.participants.length - failed.length, failed });
-  } finally {
-    drawing.delete(g.id);
-  }
+    return true;
+  });
+  const { sent, failed } = await sendPending(req.group.id);
+  res.json({ ok: true, sent, failed });
 });
 
 // Retry emails that failed during the draw
 app.post('/api/groups/:id/resend', withGroup, requireAdmin, async (req, res) => {
-  const g = req.group;
-  if (!g.drawnAt) return res.status(400).json({ error: 'Names have not been drawn yet.' });
-  const failed = await sendPending(g);
+  if (!req.group.drawnAt) throw new HttpError(400, 'Names have not been drawn yet.');
+  const { failed } = await sendPending(req.group.id);
   res.json({ ok: true, failed });
 });
 
@@ -240,12 +270,33 @@ app.post('/api/groups/:id/resend', withGroup, requireAdmin, async (req, res) => 
 app.get('/g/:id', (req, res) => res.sendFile(path.join(__dirname, 'public', 'group.html')));
 app.get('/g/:id/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 
+// Health check for the host (also confirms the database is reachable).
+app.get('/healthz', async (req, res) => {
+  await store.init();
+  res.json({ ok: true });
+});
+
+// Errors: HttpError -> its status; anything else -> 500 without leaking details.
+app.use((err, req, res, next) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  console.error(err);
+  res.status(500).json({ error: 'Something went wrong. Please try again.' });
+});
+
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`Secret Santa running at http://localhost:${PORT}`);
-    if (!smtpConfigured) console.log('SMTP_HOST not set: emails will be printed to this console instead of sent.');
-  });
+  store.init()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`Secret Santa running at http://localhost:${PORT}`);
+        console.log(`Storage: ${store.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : 'local JSON file'} · Email: ${emailMode}`);
+        if (emailMode === 'console') console.log('No email provider configured: emails will be printed to this console instead of sent.');
+      });
+    })
+    .catch((err) => {
+      console.error('Could not connect to the database:', err.message);
+      process.exit(1);
+    });
 }
 
 module.exports = app;

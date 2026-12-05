@@ -6,6 +6,7 @@ const path = require('path');
 
 process.env.DATA_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ss-')), 'db.json');
 delete process.env.SMTP_HOST;
+delete process.env.BREVO_API_KEY;
 
 const { drawNames } = require('../src/draw');
 const app = require('../server');

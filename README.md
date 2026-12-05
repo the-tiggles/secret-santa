@@ -21,10 +21,21 @@ npm start              # http://localhost:3000
 
 ### Email
 
-Emails are sent over SMTP using the `SMTP_*` and `MAIL_FROM` settings in `.env`. Any SMTP provider works, for example Gmail with an app password, SendGrid, Mailgun or Postmark.
+Pick one way to send. With neither configured, emails are printed to the server console.
 
-If `SMTP_HOST` is not set, the app runs in dev mode: emails are printed to the server console and not sent. If some emails fail during a draw, the organizer dashboard shows a **Retry failed emails** button.
+- **Brevo** (free, 300 emails/day): set `BREVO_API_KEY` and `MAIL_FROM`. It sends over HTTPS, so it works on hosts that block SMTP, including Render's free plan. `MAIL_FROM` must be a sender you've verified in Brevo.
+- **SMTP**, such as Gmail with an app password: set the `SMTP_*` variables and `MAIL_FROM`. This works locally but not on Render's free plan.
+
+If both are set, Brevo is used. If some emails fail during a draw, the organizer dashboard shows a **Retry failed emails** button.
 
 ### Data
 
-Groups are stored in `data/db.json`. You can change the location with `DATA_FILE`. This store suits a single server process. Back the file up if the group matters to you.
+With `DATABASE_URL` set (for example a free Neon Postgres database), groups are stored in a `groups` table that the app creates on startup. Without it, groups are kept in `data/db.json`, which is fine locally but is wiped when a host redeploys.
+
+## Deploying to Render for free
+
+1. Push the repo to GitHub.
+2. In Render, choose **New → Blueprint** and pick the repo. Render reads [render.yaml](render.yaml).
+3. Fill in the three secrets it asks for: `DATABASE_URL`, `BREVO_API_KEY` and `MAIL_FROM`.
+
+Free Render services go to sleep after 15 minutes without visitors, so the first page load after that takes up to a minute.

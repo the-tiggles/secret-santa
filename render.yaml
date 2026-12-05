@@ -1,0 +1,20 @@
+# Render Blueprint: in the Render dashboard choose New > Blueprint and pick this repo.
+# Values marked `sync: false` are secrets. Render asks you to enter them; they are never stored in git.
+services:
+  - type: web
+    name: secret-santa
+    runtime: node
+    plan: free
+    region: ohio            # same AWS region as the Neon database (us-east-2): faster queries
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DATABASE_URL       # Neon pooled connection string (DATABASE_URL in .env.local)
+        sync: false
+      - key: BREVO_API_KEY      # Brevo > SMTP & API > API keys
+        sync: false
+      - key: MAIL_FROM          # e.g. Secret Santa <you@example.com>, a sender verified in Brevo
+        sync: false

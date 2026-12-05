@@ -35,7 +35,7 @@
     <section class="card" id="draw-card">
       <h2>Draw names</h2>
       <p class="hint" id="draw-hint">When everyone has joined, start the draw. Each person is emailed who they're buying for, along with that person's gift ideas. Nobody draws themselves, and you won't see the matches either, so you can play too.</p>
-      <p class="msg error hidden" id="smtp-warning">Email isn't configured on the server (SMTP_HOST is not set), so match emails will only be printed to the server console.</p>
+      <p class="msg error hidden" id="smtp-warning">Email isn't configured on the server (set BREVO_API_KEY or SMTP_HOST), so match emails will only be printed to the server console.</p>
       <button type="button" class="full" id="draw-btn">🎲 Start the draw</button>
       <button type="button" class="full secondary hidden" id="resend-btn">Retry failed emails</button>
       <div id="draw-msg" class="msg"></div>
@@ -63,7 +63,7 @@
     $('#self-link').href = `/g/${g.id}`;
     $('#count').textContent = g.participants.length;
     $('#no-people').classList.toggle('hidden', g.participants.length > 0);
-    $('#smtp-warning').classList.toggle('hidden', g.smtpConfigured);
+    $('#smtp-warning').classList.toggle('hidden', g.emailConfigured);
 
     const ul = $('#people');
     ul.replaceChildren();
