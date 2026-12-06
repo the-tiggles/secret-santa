@@ -2,7 +2,7 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const store = require('./src/store');
-const { drawNames } = require('./src/draw');
+const { drawNames, ImpossibleDrawError } = require('./src/draw');
 const { sendAssignment, emailMode } = require('./src/mailer');
 
 const app = express();
@@ -12,6 +12,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 const MAX_ITEMS = 20;
 const MAX_ITEM_LEN = 200;
 const MAX_BUDGET_LEN = 40;
+const MAX_EXCLUSIONS = 100;
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
 
 // ---------- helpers ----------
@@ -52,15 +53,33 @@ function validateParticipant(body) {
     .slice(0, MAX_ITEMS);
   if (!name) return { error: 'Please enter your name.' };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'Please enter a valid email address.' };
-  return { name, email, wishlist };
+  // undefined = "not sent", so an update without this field leaves exclusions alone.
+  const exclusions = Array.isArray(body.exclusions)
+    ? body.exclusions.filter((x) => typeof x === 'string').slice(0, MAX_EXCLUSIONS)
+    : undefined;
+  return { name, email, wishlist, exclusions };
+}
+
+// Keeps only exclusions that point at someone else currently in the group.
+function cleanExclusions(group, selfId, ids) {
+  const valid = new Set(group.participants.map((p) => p.id).filter((id) => id !== selfId));
+  return [...new Set(ids)].filter((id) => valid.has(id));
+}
+
+// When someone leaves, nobody needs to keep excluding them.
+function removeParticipant(group, id) {
+  group.participants = group.participants.filter((p) => p.id !== id);
+  for (const p of group.participants) {
+    if (p.exclusions) p.exclusions = p.exclusions.filter((x) => x !== id);
+  }
 }
 
 function publicGroup(g) {
-  return { id: g.id, name: g.name, budget: g.budget || '', drawn: Boolean(g.drawnAt), participantCount: g.participants.length };
+  return { id: g.id, name: g.name, budget: g.budget || '', exclusionsEnabled: Boolean(g.exclusionsEnabled), drawn: Boolean(g.drawnAt), participantCount: g.participants.length };
 }
 
 function ownView(p) {
-  return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist };
+  return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist, exclusions: p.exclusions || [] };
 }
 
 const NOT_FOUND = 'Group not found. Check the ID and try again.';
@@ -111,6 +130,7 @@ app.post('/api/groups', async (req, res) => {
     id: await newGroupId(),
     name: cleanText(req.body?.name, 100) || 'Secret Santa',
     budget: cleanText(req.body?.budget, MAX_BUDGET_LEN),
+    exclusionsEnabled: false,
     adminKey: token(),
     createdAt: new Date().toISOString(),
     drawnAt: null,
@@ -131,7 +151,7 @@ app.get('/api/groups/:id', withGroup, (req, res) => {
 
 // Join a group
 app.post('/api/groups/:id/participants', async (req, res) => {
-  const data = requireValid(req.body || {});
+  const { exclusions, ...data } = requireValid(req.body || {});
   const participant = await mutate(req, (group) => {
     if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
     if (group.participants.some((p) => p.email === data.email)) {
@@ -141,6 +161,7 @@ app.post('/api/groups/:id/participants', async (req, res) => {
       id: crypto.randomUUID(),
       token: token(),
       ...data,
+      exclusions: group.exclusionsEnabled ? cleanExclusions(group, null, exclusions || []) : [],
       joinedAt: new Date().toISOString(),
       assignedTo: null,
       emailSent: false,
@@ -158,13 +179,14 @@ app.get('/api/groups/:id/me', withGroup, (req, res) => {
 
 // Update my own entry
 app.put('/api/groups/:id/me', async (req, res) => {
-  const data = requireValid(req.body || {});
+  const { exclusions, ...data } = requireValid(req.body || {});
   const me = await mutate(req, (group) => {
     const me = requireMe(group, req);
     if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn — entries are locked.');
     if (group.participants.some((p) => p !== me && p.email === data.email)) {
       throw new HttpError(409, 'Someone else in this group already uses that email.');
     }
+    if (group.exclusionsEnabled && exclusions) me.exclusions = cleanExclusions(group, me.id, exclusions);
     return Object.assign(me, data);
   });
   res.json({ participant: ownView(me) });
@@ -175,7 +197,7 @@ app.delete('/api/groups/:id/me', async (req, res) => {
   await mutate(req, (group) => {
     const me = requireMe(group, req);
     if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn — you can no longer leave.');
-    group.participants = group.participants.filter((p) => p !== me);
+    removeParticipant(group, me.id);
     return true;
   });
   res.status(204).end();
@@ -195,6 +217,8 @@ app.get('/api/groups/:id/admin', withGroup, requireAdmin, (req, res) => {
       name: p.name,
       email: p.email,
       itemCount: p.wishlist.length,
+      // A count only: who someone excluded stays private, even from the organizer.
+      exclusionCount: (p.exclusions || []).length,
       emailSent: p.emailSent,
     })),
   });
@@ -211,12 +235,24 @@ app.put('/api/groups/:id/budget', withGroup, requireAdmin, async (req, res) => {
   res.json({ budget });
 });
 
+// Turn drawing exclusions on or off. Turning them off keeps everyone's choices, so
+// turning them back on restores them; while off, the draw ignores them.
+app.put('/api/groups/:id/exclusions', withGroup, requireAdmin, async (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') throw new HttpError(400, 'Send { enabled: true } or { enabled: false }.');
+  const enabled = req.body.enabled;
+  await mutate(req, (g) => {
+    if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn.');
+    g.exclusionsEnabled = enabled;
+    return true;
+  });
+  res.json({ exclusionsEnabled: enabled });
+});
+
 app.delete('/api/groups/:id/participants/:pid', withGroup, requireAdmin, async (req, res) => {
   await mutate(req, (g) => {
     if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn.');
-    const before = g.participants.length;
-    g.participants = g.participants.filter((p) => p.id !== req.params.pid);
-    if (g.participants.length === before) throw new HttpError(404, 'Participant not found.');
+    if (!g.participants.some((p) => p.id === req.params.pid)) throw new HttpError(404, 'Participant not found.');
+    removeParticipant(g, req.params.pid);
     return true;
   });
   res.status(204).end();
@@ -259,7 +295,16 @@ app.post('/api/groups/:id/draw', withGroup, requireAdmin, async (req, res) => {
   await mutate(req, (g) => {
     if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
     if (g.participants.length < 2) throw new HttpError(400, 'You need at least 2 participants to draw names.');
-    const pairs = drawNames(g.participants.map((p) => p.id));
+    const exclusions = new Map(
+      g.exclusionsEnabled ? g.participants.map((p) => [p.id, new Set(p.exclusions || [])]) : []
+    );
+    let pairs;
+    try {
+      pairs = drawNames(g.participants.map((p) => p.id), exclusions);
+    } catch (err) {
+      if (!(err instanceof ImpossibleDrawError)) throw err;
+      throw new HttpError(400, "The exclusions people chose make a fair draw impossible: there's no way to give everyone someone to buy for. Ask people to loosen their exclusions, or turn exclusions off.");
+    }
     for (const p of g.participants) {
       p.assignedTo = pairs.get(p.id);
       p.emailSent = false;

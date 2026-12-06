@@ -53,6 +53,13 @@
       <ul class="items" id="items"></ul>
       <p class="hint" id="no-items">No ideas yet. Add a few to help your Secret Santa!</p>
 
+      <div class="hidden" id="exclusions-wrap">
+        <label>People you shouldn't draw <span class="hint">(optional)</span></label>
+        <p class="hint" style="margin:0">Tick anyone you'd rather not be matched with, such as your partner. Only you can see this.</p>
+        <ul class="checks" id="exclusions"></ul>
+        <p class="hint hidden" id="no-others">Nobody else has joined yet. Check back once others are in.</p>
+      </div>
+
       <button type="submit" class="full green" id="save-btn">Join group</button>
     </form>
     <div id="form-msg" class="msg"></div>
@@ -79,6 +86,8 @@
   let wishlist = [];
   let joined = false;
   let myId = null;
+  let exclusions = new Set();
+  let currentGroup = null;
 
   $('#footer-id').textContent = groupId;
 
@@ -114,6 +123,35 @@
       ul.append(li);
     }
     $('#members-card').classList.remove('hidden');
+    currentGroup = group;
+    renderExclusions();
+  }
+
+  function renderExclusions() {
+    const g = currentGroup;
+    $('#exclusions-wrap').classList.toggle('hidden', !g?.exclusionsEnabled);
+    if (!g?.exclusionsEnabled) return;
+    const others = g.members.filter((m) => m.id !== myId);
+    // Forget anyone who has left the group.
+    exclusions = new Set([...exclusions].filter((id) => others.some((m) => m.id === id)));
+    const ul = $('#exclusions');
+    ul.replaceChildren();
+    for (const m of others) {
+      const li = document.createElement('li');
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = exclusions.has(m.id);
+      box.addEventListener('change', () => {
+        if (box.checked) exclusions.add(m.id); else exclusions.delete(m.id);
+      });
+      const name = document.createElement('span');
+      name.textContent = m.name;
+      label.append(box, name);
+      li.append(label);
+      ul.append(li);
+    }
+    $('#no-others').classList.toggle('hidden', others.length > 0);
   }
 
   async function refreshGroup() {
@@ -170,6 +208,7 @@
     // Include anything typed in the item box but not yet added.
     if ($('#item').value.trim()) addItem();
     const body = { name: $('#name').value, email: $('#email').value, wishlist };
+    if (currentGroup?.exclusionsEnabled) body.exclusions = [...exclusions];
     const btn = $('#save-btn');
     btn.disabled = true;
     try {
@@ -201,6 +240,7 @@
       refreshGroup();
       $('#me-form').reset();
       wishlist = [];
+      exclusions = new Set();
       renderItems();
       setJoinedMode(false);
       showMsg($('#form-msg'), 'You have left the group.', 'ok');
@@ -249,7 +289,9 @@
       $('#name').value = me.name;
       $('#email').value = me.email;
       wishlist = me.wishlist.slice();
+      exclusions = new Set(me.exclusions);
       setJoinedMode(true);
+      renderExclusions();
     }
     renderItems();
     $('#form-card').classList.remove('hidden');

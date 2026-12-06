@@ -45,6 +45,16 @@
     </section>
 
     <section class="card">
+      <h2>Drawing exclusions</h2>
+      <label class="switch">
+        <input type="checkbox" id="exclusions-toggle" role="switch">
+        <span>Let people opt out of drawing certain people</span>
+      </label>
+      <p class="hint" id="exclusions-hint" style="margin-bottom:0">When this is on, everyone can pick people they shouldn't be matched with, such as a partner or someone they live with. Their choices stay private: you'll only see how many each person picked.</p>
+      <div id="exclusions-msg" class="msg"></div>
+    </section>
+
+    <section class="card">
       <h2>Participants <span class="badge" id="count">0</span></h2>
       <ul class="people" id="people"></ul>
       <p class="hint" id="no-people">Nobody has joined yet.</p>
@@ -81,6 +91,12 @@
     $('#invite-link').value = `${location.origin}/g/${g.id}`;
     $('#self-link').href = `/g/${g.id}`;
     if (document.activeElement !== $('#budget')) $('#budget').value = g.budget;
+    const toggle = $('#exclusions-toggle');
+    toggle.checked = g.exclusionsEnabled;
+    toggle.disabled = g.drawn;
+    if (g.drawn) $('#exclusions-hint').textContent = g.exclusionsEnabled
+      ? 'Exclusions were used for this draw.'
+      : 'Exclusions were off for this draw.';
     $('#count').textContent = g.participants.length;
     $('#no-people').classList.toggle('hidden', g.participants.length > 0);
     $('#smtp-warning').classList.toggle('hidden', g.emailConfigured);
@@ -94,7 +110,8 @@
       name.textContent = p.name;
       const meta = document.createElement('div');
       meta.className = 'meta';
-      meta.textContent = `${p.email} · ${p.itemCount} gift idea${p.itemCount === 1 ? '' : 's'}`;
+      meta.textContent = `${p.email} · ${p.itemCount} gift idea${p.itemCount === 1 ? '' : 's'}` +
+        (g.exclusionsEnabled && p.exclusionCount ? ` · ${p.exclusionCount} exclusion${p.exclusionCount === 1 ? '' : 's'}` : '');
       info.append(name, meta);
       li.append(info);
 
@@ -157,6 +174,23 @@
       showMsg($('#budget-msg'), err.message);
     }
     btn.disabled = false;
+  });
+
+  $('#exclusions-toggle').addEventListener('change', async (e) => {
+    const toggle = e.target;
+    toggle.disabled = true;
+    try {
+      const r = await api('PUT', `/api/groups/${groupId}/exclusions`, { enabled: toggle.checked }, auth);
+      showMsg($('#exclusions-msg'),
+        r.exclusionsEnabled
+          ? 'Exclusions are on. People can now pick who they shouldn\'t draw from the group page.'
+          : 'Exclusions are off. The draw will ignore any choices people made (they\'re kept in case you turn this back on).',
+        'ok');
+    } catch (err) {
+      toggle.checked = !toggle.checked;
+      showMsg($('#exclusions-msg'), err.message);
+    }
+    load();
   });
 
   $('#copy-invite').addEventListener('click', (e) => copyField($('#invite-link'), e.target));

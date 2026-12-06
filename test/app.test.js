@@ -8,7 +8,7 @@ process.env.DATA_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ss-')),
 delete process.env.SMTP_HOST;
 delete process.env.BREVO_API_KEY;
 
-const { drawNames } = require('../src/draw');
+const { drawNames, ImpossibleDrawError } = require('../src/draw');
 const app = require('../server');
 
 test('nobody draws themselves, everyone gives and receives exactly once', () => {
@@ -25,6 +25,91 @@ test('nobody draws themselves, everyone gives and receives exactly once', () => 
 
 test('draw needs at least 2 people', () => {
   assert.throws(() => drawNames(['solo']));
+});
+
+test('draw respects exclusions', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  // a won't draw b, b won't draw a, c won't draw d or e
+  const ex = new Map([['a', new Set(['b'])], ['b', new Set(['a'])], ['c', new Set(['d', 'e'])]]);
+  for (let run = 0; run < 500; run++) {
+    const pairs = drawNames(ids, ex);
+    assert.strictEqual(pairs.size, ids.length);
+    assert.strictEqual(new Set(pairs.values()).size, ids.length);
+    for (const [giver, receiver] of pairs) {
+      assert.notStrictEqual(giver, receiver);
+      assert.ok(!ex.get(giver)?.has(receiver), `${giver} drew excluded ${receiver}`);
+    }
+  }
+});
+
+test('draw reports when exclusions make it impossible', () => {
+  // With 2 people, either one excluding the other leaves no valid draw.
+  assert.throws(() => drawNames(['a', 'b'], new Map([['a', new Set(['b'])]])), ImpossibleDrawError);
+  // c and d both exclude everyone but a: a can only be drawn by one of them.
+  const ex = new Map([['c', new Set(['b', 'd'])], ['d', new Set(['b', 'c'])]]);
+  assert.throws(() => drawNames(['a', 'b', 'c', 'd'], ex), ImpossibleDrawError);
+});
+
+test('exclusions through the API', async (t) => {
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, url, body, headers = {}) => {
+    const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  t.mock.method(console, 'log', () => {});
+
+  const g = (await call('POST', '/api/groups', { name: 'Ex' })).body;
+  const admin = { 'x-admin-key': g.adminKey };
+  assert.strictEqual(g.exclusionsEnabled, false);
+
+  const join = async (name, exclusions) =>
+    (await call('POST', `/api/groups/${g.id}/participants`, { name, email: `${name}@x.com`, exclusions })).body;
+  const ann = await join('Ann');
+  const bob = await join('Bob', [ann.participant.id]);
+  assert.deepStrictEqual(bob.participant.exclusions, [], 'exclusions are ignored while the feature is off');
+
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/exclusions`, { enabled: true })).status, 403);
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/exclusions`, { enabled: 'yes' }, admin)).status, 400);
+  assert.deepStrictEqual((await call('PUT', `/api/groups/${g.id}/exclusions`, { enabled: true }, admin)).body, { exclusionsEnabled: true });
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}`)).body.exclusionsEnabled, true);
+
+  const cat = await join('Cat');
+  const me = (who) => ({ 'x-participant-token': who.token });
+  const upd = await call('PUT', `/api/groups/${g.id}/me`,
+    { name: 'Bob', email: 'bob@x.com', exclusions: [ann.participant.id, bob.participant.id, 'nobody'] }, me(bob));
+  assert.deepStrictEqual(upd.body.participant.exclusions, [ann.participant.id], 'self and unknown ids are dropped');
+
+  // An update that doesn't send exclusions keeps them.
+  const keep = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Bob', email: 'bob@x.com' }, me(bob));
+  assert.deepStrictEqual(keep.body.participant.exclusions, [ann.participant.id]);
+
+  const dash = (await call('GET', `/api/groups/${g.id}/admin`, null, admin)).body;
+  assert.strictEqual(dash.participants.find((p) => p.name === 'Bob').exclusionCount, 1);
+  assert.ok(dash.participants.every((p) => !('exclusions' in p)), 'organizer sees counts, not who');
+
+  // Ann excludes Cat: Bob must give to Cat, Cat to Ann, Ann to Bob. Still possible.
+  await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', exclusions: [cat.participant.id] }, me(ann));
+  // Cat excluding Ann as well leaves no valid draw.
+  await call('PUT', `/api/groups/${g.id}/me`, { name: 'Cat', email: 'cat@x.com', exclusions: [ann.participant.id] }, me(cat));
+  const bad = await call('POST', `/api/groups/${g.id}/draw`, null, admin);
+  assert.strictEqual(bad.status, 400);
+  assert.match(bad.body.error, /exclusions/);
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}`)).body.drawn, false, 'a failed draw changes nothing');
+
+  // Removing someone also removes them from everyone's exclusions.
+  const dan = await join('Dan');
+  await call('PUT', `/api/groups/${g.id}/me`, { name: 'Cat', email: 'cat@x.com', exclusions: [ann.participant.id, dan.participant.id] }, me(cat));
+  assert.strictEqual((await call('DELETE', `/api/groups/${g.id}/participants/${dan.participant.id}`, null, admin)).status, 204);
+  const catNow = (await call('GET', `/api/groups/${g.id}/me`, null, me(cat))).body.participant;
+  assert.deepStrictEqual(catNow.exclusions, [ann.participant.id]);
+
+  // Turning exclusions off lets the draw go ahead, ignoring them.
+  await call('PUT', `/api/groups/${g.id}/exclusions`, { enabled: false }, admin);
+  const ok = await call('POST', `/api/groups/${g.id}/draw`, null, admin);
+  assert.deepStrictEqual(ok.body, { ok: true, sent: 3, failed: [] });
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/exclusions`, { enabled: true }, admin)).status, 409);
 });
 
 test('full flow: create, join, edit, draw', async (t) => {
