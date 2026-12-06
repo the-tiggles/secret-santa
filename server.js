@@ -3,9 +3,11 @@ const crypto = require('crypto');
 const express = require('express');
 const store = require('./src/store');
 const { drawNames, ImpossibleDrawError } = require('./src/draw');
-const { sendAssignment, emailMode } = require('./src/mailer');
+const { sendAssignment, sendPersonalLink, emailMode } = require('./src/mailer');
 
 const app = express();
+// Behind one proxy on hosts like Render, so req.protocol reports https correctly.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -85,6 +87,14 @@ function ownView(p) {
   return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist, exclusions: p.exclusions || [] };
 }
 
+// Origin used in emailed links. PUBLIC_URL overrides it, e.g. for a custom domain.
+function siteOrigin(req) {
+  return (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+}
+
+// The token goes after # so browsers never send it to the server or log it.
+const personalLink = (req, group, p) => `${siteOrigin(req)}/g/${group.id}#me=${p.token}`;
+
 const NOT_FOUND = 'Group not found. Check the ID and try again.';
 
 // Loads a snapshot of the group for reads and permission checks.
@@ -158,7 +168,7 @@ app.post('/api/groups/:id/participants', async (req, res) => {
   const participant = await mutate(req, (group) => {
     if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
     if (group.participants.some((p) => p.email === data.email)) {
-      throw new HttpError(409, 'That email has already joined this group. Use the browser you joined from to edit, or ask the organizer to remove you.');
+      throw new HttpError(409, 'That email has already joined this group. Use "Email me my link" to get back to your entry.');
     }
     const p = {
       id: crypto.randomUUID(),
@@ -173,6 +183,29 @@ app.post('/api/groups/:id/participants', async (req, res) => {
     return p;
   });
   res.status(201).json({ participant: ownView(participant), token: participant.token });
+});
+
+// Email someone their personal link. Used both by people who have joined ("email it
+// to me") and by people on a new device who only know their email. The link only
+// ever goes to the address on the entry, and the reply is the same whether or not
+// that email is in the group, so this can't be used to find out who has joined.
+const LINK_COOLDOWN_MS = 60 * 1000;
+const lastLinkSent = new Map(); // participant id -> time
+app.post('/api/groups/:id/send-link', withGroup, async (req, res) => {
+  const email = cleanText(req.body?.email, 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Please enter a valid email address.');
+  const p = req.group.participants.find((x) => x.email === email);
+  if (p && Date.now() - (lastLinkSent.get(p.id) || 0) > LINK_COOLDOWN_MS) {
+    lastLinkSent.set(p.id, Date.now());
+    try {
+      await sendPersonalLink({ group: req.group, participant: p, link: personalLink(req, req.group, p) });
+    } catch (err) {
+      lastLinkSent.delete(p.id);
+      console.error(`Failed to email link to ${p.email}:`, err.message);
+      throw new HttpError(502, "We couldn't send the email just now. Please try again in a minute.");
+    }
+  }
+  res.json({ ok: true });
 });
 
 // Get my own entry (identified by the token saved in the browser)

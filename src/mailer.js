@@ -58,10 +58,41 @@ async function sendAssignment({ group, giver, receiver }) {
       <img src="https://static.klipy.com/ii/39f2394ae36df6e199be9eb7c9fa1012/db/d4/LalmaqnQ.gif" alt="Shh, it's a secret!" width="472" style="display:block;width:100%;max-width:472px;height:auto;border:0;border-radius:8px;margin:16px auto 0">
     </div>`;
 
-  const message = { to: giver.email, toName: giver.name, subject: `🎁 Your Secret Santa match for ${group.name}`, text, html };
+  return deliver({ to: giver.email, toName: giver.name, subject: `🎁 Your Secret Santa match for ${group.name}`, text, html });
+}
+
+// The person's private link back to their entry, for editing from any device.
+async function sendPersonalLink({ group, participant, link }) {
+  const text = [
+    `Hi ${participant.name},`,
+    '',
+    `Here's your personal link for the Secret Santa group "${group.name}" (group ${group.id}):`,
+    '',
+    link,
+    '',
+    'Open it on any device to update your details and gift ideas until the names are drawn.',
+    "It's private to you, so please don't share it.",
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:Georgia,serif;max-width:520px;margin:auto;padding:24px;border:2px solid #b3202a;border-radius:12px">
+      <h2 style="color:#b3202a;margin-top:0">🎅 Your Secret Santa link</h2>
+      <p>Hi ${escapeHtml(participant.name)},</p>
+      <p>Here's your personal link for <strong>${escapeHtml(group.name)}</strong> (group ${escapeHtml(group.id)}). Open it on any device to update your details and gift ideas until the names are drawn.</p>
+      <p style="text-align:center;margin:24px 0">
+        <a href="${escapeHtml(link)}" style="background:#1d6b3a;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:8px;display:inline-block">Open my entry</a>
+      </p>
+      <p style="font-size:0.9em;color:#6b6259">It's private to you, so please don't share it.</p>
+    </div>`;
+
+  return deliver({ to: participant.email, toName: participant.name, subject: `🔗 Your link for ${group.name}`, text, html });
+}
+
+async function deliver(message) {
   if (emailMode === 'brevo') return sendViaBrevo(message);
-  const info = await transporter.sendMail({ from: FROM, to: message.to, subject: message.subject, text, html });
-  if (emailMode === 'console') console.log(`[dev mail] To: ${giver.email}\n${text}\n`);
+  const { to, subject, text, html } = message;
+  const info = await transporter.sendMail({ from: FROM, to, subject, text, html });
+  if (emailMode === 'console') console.log(`[dev mail] To: ${to}\n${text}\n`);
   return info;
 }
 
@@ -95,4 +126,4 @@ async function sendViaBrevo({ to, toName, subject, text, html }) {
   return body;
 }
 
-module.exports = { sendAssignment, emailMode, parseAddress };
+module.exports = { sendAssignment, sendPersonalLink, emailMode, parseAddress };

@@ -147,6 +147,19 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Dup', email: 'ANN@x.com' })).status, 409);
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Bad', email: 'nope' })).status, 400);
 
+  // Personal link: emailed only to someone in the group, and the reply never says who is.
+  const before0 = log.mock.calls.length;
+  const sendLink = (email) => call('POST', `/api/groups/${g.id}/send-link`, { email });
+  assert.deepStrictEqual((await sendLink('BOB@x.com')).body, { ok: true });
+  assert.deepStrictEqual((await sendLink('stranger@x.com')).body, { ok: true });
+  assert.strictEqual((await sendLink('nope')).status, 400);
+  await sendLink('bob@x.com'); // within the cooldown: not sent again
+  const linkMails = log.mock.calls.slice(before0).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
+  assert.strictEqual(linkMails.length, 1);
+  assert.match(linkMails[0], /To: bob@x\.com/);
+  assert.ok(linkMails[0].includes(`/g/${g.id}#me=${tokens[1]}`), 'email holds Bob\'s own link');
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}/me`, null, { 'x-participant-token': tokens[1] })).body.participant.name, 'Bob');
+
   const edit = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', wishlist: ['a', 'b'] }, { 'x-participant-token': tokens[0] });
   assert.deepStrictEqual(edit.body.participant.wishlist, ['a', 'b']);
 
@@ -162,6 +175,7 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.deepStrictEqual((await call('PUT', `/api/groups/${g.id}/budget`, { budget: '  $25 ' }, admin)).body, { budget: '$25' });
   assert.strictEqual((await call('GET', `/api/groups/${g.id}`)).body.budget, '$25');
 
+  const beforeDraw = log.mock.calls.length;
   const d = await call('POST', `/api/groups/${g.id}/draw`, null, admin);
   assert.deepStrictEqual(d.body, { ok: true, sent: 3, failed: [] });
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/draw`, null, admin)).status, 409);
@@ -173,7 +187,7 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.deepStrictEqual(again.body, { ok: true, sent: 3, failed: [] });
   const resent = log.mock.calls.slice(before).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
   assert.strictEqual(resent.length, 3);
-  const firstRound = log.mock.calls.slice(0, before).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
+  const firstRound = log.mock.calls.slice(beforeDraw, before).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
   assert.deepStrictEqual(resent.slice().sort(), firstRound.slice().sort(), 'resend must not redraw names');
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/resend`, { all: true })).status, 403);
 

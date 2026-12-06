@@ -66,6 +66,26 @@
     <p class="hidden" id="leave-wrap" style="text-align:center;margin:14px 0 0">
       <button type="button" class="link" id="leave-btn">Leave this group</button>
     </p>
+
+    <div id="recover-wrap" style="text-align:center;margin:14px 0 0">
+      <p class="hint" style="margin:0">Already joined on another device? <button type="button" class="link" id="recover-open">Email me my link</button></p>
+      <form id="recover-form" class="row hidden" style="margin-top:10px">
+        <input type="email" id="recover-email" maxlength="254" required placeholder="The email you joined with" autocomplete="email">
+        <button type="submit" class="secondary" id="recover-btn">Send</button>
+      </form>
+      <div id="recover-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <section class="card hidden" id="link-card">
+    <h2>🔗 Your personal link</h2>
+    <p class="hint">Use this link to come back and edit your entry from any device. It's private to you, so don't share it.</p>
+    <div class="linkbox">
+      <input type="text" id="my-link" readonly>
+      <button type="button" class="secondary" id="copy-my-link">Copy</button>
+    </div>
+    <p class="hint" style="margin:10px 0 0"><button type="button" class="link" id="email-my-link">Email it to me</button></p>
+    <div id="link-msg" class="msg"></div>
   </section>
   </div>
 
@@ -87,6 +107,7 @@
   let wishlist = [];
   let joined = false;
   let myId = null;
+  let myEmail = ''; // as last saved, so "Email it to me" goes to the address on the entry
   let exclusions = new Set();
   let currentGroup = null;
 
@@ -208,7 +229,33 @@
       : 'Whoever draws your name will get your gift ideas by email when the organizer runs the draw.';
     $('#save-btn').textContent = isJoined ? 'Save changes' : 'Join group';
     $('#leave-wrap').classList.toggle('hidden', !isJoined);
+    $('#recover-wrap').classList.toggle('hidden', isJoined);
+    $('#link-card').classList.toggle('hidden', !isJoined);
+    if (isJoined) $('#my-link').value = `${location.origin}/g/${groupId}#me=${saved.myToken(groupId)}`;
   }
+
+  async function sendLink(email, msgEl, btn) {
+    btn.disabled = true;
+    try {
+      await api('POST', `/api/groups/${groupId}/send-link`, { email });
+      showMsg(msgEl, `If ${email} has joined this group, its link is on the way. Check your inbox (and spam folder).`, 'ok');
+    } catch (err) {
+      showMsg(msgEl, err.message);
+    }
+    btn.disabled = false;
+  }
+
+  $('#copy-my-link').addEventListener('click', (e) => copyField($('#my-link'), e.target));
+  $('#email-my-link').addEventListener('click', (e) => sendLink(myEmail, $('#link-msg'), e.target));
+  $('#recover-open').addEventListener('click', () => {
+    $('#recover-form').classList.remove('hidden');
+    $('#recover-email').value ||= $('#email').value.trim();
+    $('#recover-email').focus();
+  });
+  $('#recover-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendLink($('#recover-email').value.trim(), $('#recover-msg'), $('#recover-btn'));
+  });
 
   $('#add-item').addEventListener('click', addItem);
   $('#item').addEventListener('keydown', (e) => {
@@ -225,16 +272,18 @@
     btn.disabled = true;
     try {
       if (joined) {
-        await api('PUT', `/api/groups/${groupId}/me`, body, { 'x-participant-token': saved.myToken(groupId) });
+        const res = await api('PUT', `/api/groups/${groupId}/me`, body, { 'x-participant-token': saved.myToken(groupId) });
+        myEmail = res.participant.email;
         showMsg($('#form-msg'), 'Saved! 🎄', 'ok');
         refreshGroup();
       } else {
         const res = await api('POST', `/api/groups/${groupId}/participants`, body);
         saved.setMyToken(groupId, res.token);
         myId = res.participant.id;
+        myEmail = res.participant.email;
         setJoinedMode(true);
         refreshGroup();
-        showMsg($('#form-msg'), "You've joined! You'll get an email once the names are drawn.", 'ok');
+        showMsg($('#form-msg'), "You've joined! You'll get an email once the names are drawn. Save your personal link below to edit from another device.", 'ok');
       }
     } catch (err) {
       showMsg($('#form-msg'), err.message);
@@ -277,6 +326,13 @@
       $('#manage-link').href = `/g/${groupId}/admin#key=${adminKey}`;
     }
 
+    // Arriving from a personal link: remember it on this device, then tidy the URL.
+    const linkToken = new URLSearchParams(location.hash.slice(1)).get('me');
+    if (linkToken) {
+      saved.setMyToken(groupId, linkToken);
+      history.replaceState(null, '', location.pathname);
+    }
+
     // Look up our own entry first so the sidebar can mark "(you)".
     const token = saved.myToken(groupId);
     let me = null;
@@ -284,8 +340,10 @@
       try {
         ({ participant: me } = await api('GET', `/api/groups/${groupId}/me`, null, { 'x-participant-token': token }));
         myId = me.id;
+        myEmail = me.email;
       } catch {
         saved.clearMyToken(groupId); // removed by organizer, or stale
+        if (linkToken) showMsg($('#form-msg'), "That personal link doesn't match anyone in this group. You may have been removed, or the link is incomplete.");
       }
     }
     renderGroup(group);
