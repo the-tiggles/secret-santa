@@ -34,6 +34,7 @@ async function sendAssignment({ group, giver, receiver }) {
     items.length ? `${receiver.name}'s gift ideas:` : `${receiver.name} didn't add any gift ideas — get creative!`,
     ...items.map((i) => `  • ${i}`),
     '',
+    ...(receiver.message ? [`A message from ${receiver.name}:`, ...receiver.message.split('\n').map((l) => `  ${l}`), ''] : []),
     ...(group.budget ? [`Gift budget: ${group.budget}`, ''] : []),
     'Remember: keep it a secret!',
   ].join('\n');
@@ -48,6 +49,11 @@ async function sendAssignment({ group, giver, receiver }) {
         items.length
           ? `<p>${escapeHtml(receiver.name)}'s gift ideas:</p><ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`
           : `<p>${escapeHtml(receiver.name)} didn't add any gift ideas — get creative!</p>`
+      }
+      ${
+        receiver.message
+          ? `<p style="margin-bottom:6px">A message from ${escapeHtml(receiver.name)}:</p><blockquote style="margin:0 0 16px;padding:10px 14px;border-left:4px solid #b3202a;background:#faf6f0;border-radius:6px;font-style:italic;white-space:pre-line">${escapeHtml(receiver.message)}</blockquote>`
+          : ''
       }
       ${
         group.budget

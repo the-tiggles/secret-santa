@@ -53,6 +53,10 @@
       <ul class="items" id="items"></ul>
       <p class="hint" id="no-items">No ideas yet. Add a few to help your Secret Santa!</p>
 
+      <label for="message">A message for your Secret Santa <span class="hint">(optional)</span></label>
+      <textarea id="message" maxlength="250" rows="3" placeholder="e.g. I'm trying to cut down on clutter, so anything I can eat, drink or use up is perfect!"></textarea>
+      <p class="hint char-count" id="message-count">0 / 250</p>
+
       <div class="hidden" id="exclusions-wrap">
         <label>People you shouldn't draw <span class="hint">(optional)</span></label>
         <p class="hint" style="margin:0">Tick up to 2 people you'd rather not be matched with, such as your partner. Only you can see this.</p>
@@ -257,6 +261,11 @@
     sendLink($('#recover-email').value.trim(), $('#recover-msg'), $('#recover-btn'));
   });
 
+  function updateMessageCount() {
+    $('#message-count').textContent = `${$('#message').value.length} / 250`;
+  }
+  $('#message').addEventListener('input', updateMessageCount);
+
   $('#add-item').addEventListener('click', addItem);
   $('#item').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addItem(); }
@@ -266,7 +275,7 @@
     e.preventDefault();
     // Include anything typed in the item box but not yet added.
     if ($('#item').value.trim()) addItem();
-    const body = { name: $('#name').value, email: $('#email').value, wishlist };
+    const body = { name: $('#name').value, email: $('#email').value, wishlist, message: $('#message').value };
     if (currentGroup?.exclusionsEnabled) body.exclusions = [...exclusions];
     const btn = $('#save-btn');
     btn.disabled = true;
@@ -302,6 +311,7 @@
       $('#me-form').reset();
       wishlist = [];
       exclusions = new Set();
+      updateMessageCount();
       renderItems();
       setJoinedMode(false);
       showMsg($('#form-msg'), 'You have left the group.', 'ok');
@@ -359,6 +369,8 @@
       $('#name').value = me.name;
       $('#email').value = me.email;
       wishlist = me.wishlist.slice();
+      $('#message').value = me.message;
+      updateMessageCount();
       exclusions = new Set(me.exclusions);
       setJoinedMode(true);
       renderExclusions();

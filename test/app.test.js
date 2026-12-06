@@ -160,8 +160,12 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.ok(linkMails[0].includes(`/g/${g.id}#me=${tokens[1]}`), 'email holds Bob\'s own link');
   assert.strictEqual((await call('GET', `/api/groups/${g.id}/me`, null, { 'x-participant-token': tokens[1] })).body.participant.name, 'Bob');
 
-  const edit = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', wishlist: ['a', 'b'] }, { 'x-participant-token': tokens[0] });
+  const edit = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', wishlist: ['a', 'b'], message: '  Thank you!\r\nLove, Ann ' }, { 'x-participant-token': tokens[0] });
   assert.deepStrictEqual(edit.body.participant.wishlist, ['a', 'b']);
+  assert.strictEqual(edit.body.participant.message, 'Thank you!\nLove, Ann');
+  const long = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', message: 'x'.repeat(251) }, { 'x-participant-token': tokens[0] });
+  assert.strictEqual(long.status, 400);
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', wishlist: ['a', 'b'], message: 'Thank you!\nLove, Ann' }, { 'x-participant-token': tokens[0] })).status, 200);
 
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/draw`)).status, 403);
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/draw`, null, { 'x-admin-key': 'wrong' })).status, 403);
@@ -194,6 +198,9 @@ test('full flow: create, join, edit, draw', async (t) => {
   const mails = firstRound;
   assert.strictEqual(mails.length, 3);
   assert.ok(mails.every((m) => m.includes('Gift budget: $25')), 'emails must include the budget');
+  const toAnnsSanta = mails.find((m) => m.includes('Secret Santa for: Ann\n'));
+  assert.ok(toAnnsSanta.includes('A message from Ann:\n  Thank you!\n  Love, Ann'), "Ann's Secret Santa gets her message");
+  assert.strictEqual(mails.filter((m) => m.includes('A message from')).length, 1, 'only people who wrote one have a message');
   for (const name of people) {
     const mine = mails.find((m) => m.includes(`To: ${name.toLowerCase()}@x.com`));
     assert.ok(!mine.includes(`Secret Santa for: ${name}\n`), `${name} drew themselves`);

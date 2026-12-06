@@ -15,6 +15,7 @@ const MAX_ITEMS = 20;
 const MAX_ITEM_LEN = 200;
 const MAX_BUDGET_LEN = 40;
 const MAX_EXCLUSIONS = 2;
+const MAX_MESSAGE_LEN = 250;
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
 
 // ---------- helpers ----------
@@ -53,16 +54,21 @@ function validateParticipant(body) {
     .map((i) => cleanText(i, MAX_ITEM_LEN))
     .filter(Boolean)
     .slice(0, MAX_ITEMS);
+  // Line breaks are kept (it's a textarea); Windows-style ones are normalised so they count once.
+  const message = typeof body.message === 'string' ? body.message.replace(/\r\n?/g, '\n').trim() : '';
   if (!name) return { error: 'Please enter your name.' };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'Please enter a valid email address.' };
   // undefined = "not sent", so an update without this field leaves exclusions alone.
   const exclusions = Array.isArray(body.exclusions)
     ? [...new Set(body.exclusions.filter((x) => typeof x === 'string'))]
     : undefined;
+  if (message.length > MAX_MESSAGE_LEN) {
+    return { error: `Your message to your Secret Santa can be at most ${MAX_MESSAGE_LEN} characters.` };
+  }
   if (exclusions && exclusions.length > MAX_EXCLUSIONS) {
     return { error: `You can exclude at most ${MAX_EXCLUSIONS} people.` };
   }
-  return { name, email, wishlist, exclusions };
+  return { name, email, wishlist, message, exclusions };
 }
 
 // Keeps only exclusions that point at someone else currently in the group.
@@ -84,7 +90,7 @@ function publicGroup(g) {
 }
 
 function ownView(p) {
-  return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist, exclusions: p.exclusions || [] };
+  return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist, message: p.message || '', exclusions: p.exclusions || [] };
 }
 
 // Origin used in emailed links. PUBLIC_URL overrides it, e.g. for a custom domain.

@@ -79,7 +79,7 @@ label {
   font-size: 0.95rem;
 }
 
-input[type=text], input[type=email] {
+input[type=text], input[type=email], textarea {
   width: 100%;
   padding: 11px 12px;
   font-size: 1rem;
@@ -88,7 +88,20 @@ input[type=text], input[type=email] {
   background: #fff;
 }
 
-input:focus {
+textarea {
+  font: inherit;
+  resize: vertical;
+  min-height: 90px;
+  line-height: 1.45;
+}
+
+.char-count {
+  text-align: right;
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+}
+
+input:focus, textarea:focus {
   outline: 2px solid var(--green);
   outline-offset: 1px;
   border-color: transparent;
