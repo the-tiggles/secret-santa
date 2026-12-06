@@ -87,12 +87,7 @@
   const adminKey = saved.adminKey(groupId);
   const auth = { 'x-admin-key': adminKey || '' };
 
-  let firstRender = true;
-
   function render(g) {
-    // Start with Advanced options open if one of them is already in use.
-    if (firstRender && (g.budget || g.exclusionsEnabled)) $('#advanced').open = true;
-    firstRender = false;
     $('#group-title').textContent = `${g.name} · Organizer dashboard`;
     $('#gid').textContent = g.id;
     $('#invite-link').value = `${location.origin}/g/${g.id}`;
