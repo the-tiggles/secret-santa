@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
@@ -16,6 +17,15 @@ const MAX_ITEM_LEN = 200;
 const MAX_BUDGET_LEN = 40;
 const MAX_EXCLUSIONS = 2;
 const MAX_MESSAGE_LEN = 250;
+const AVATAR_DIR = path.join(__dirname, 'public', 'images', 'avatars');
+const DEFAULT_AVATAR_COLOR = '#1d6b3a';
+
+// The avatar images people can pick from: whatever is in public/images/avatars.
+// Read on each request (it's a small folder), so adding a file needs no restart.
+async function avatarFiles() {
+  const files = await fs.promises.readdir(AVATAR_DIR).catch(() => []);
+  return files.filter((f) => /\.(svg|png|jpe?g|gif|webp)$/i.test(f)).sort();
+}
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
 
 // ---------- helpers ----------
@@ -164,7 +174,12 @@ app.post('/api/groups', async (req, res) => {
 app.get('/api/groups/:id', withGroup, (req, res) => {
   res.json({
     ...publicGroup(req.group),
-    members: req.group.participants.map((p) => ({ id: p.id, name: p.name })),
+    members: req.group.participants.map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: p.avatar || null,
+      avatarColor: p.avatarColor || DEFAULT_AVATAR_COLOR,
+    })),
   });
 });
 
@@ -212,6 +227,25 @@ app.post('/api/groups/:id/send-link', withGroup, async (req, res) => {
     }
   }
   res.json({ ok: true });
+});
+
+app.get('/api/avatars', async (req, res) => {
+  res.json({ avatars: await avatarFiles(), defaultColor: DEFAULT_AVATAR_COLOR });
+});
+
+// Change my avatar. avatar is a file name from /api/avatars, or null for initials.
+// Allowed after the draw too: it's only a picture.
+app.put('/api/groups/:id/me/avatar', async (req, res) => {
+  const { avatar = null, color } = req.body || {};
+  if (avatar !== null && !(await avatarFiles()).includes(avatar)) throw new HttpError(400, 'Please pick one of the avatars shown.');
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) throw new HttpError(400, 'Please pick a background color.');
+  const me = await mutate(req, (group) => {
+    const me = requireMe(group, req);
+    me.avatar = avatar;
+    me.avatarColor = color.toLowerCase();
+    return me;
+  });
+  res.json({ avatar: me.avatar, avatarColor: me.avatarColor });
 });
 
 // Get my own entry (identified by the token saved in the browser)

@@ -160,6 +160,20 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.ok(linkMails[0].includes(`/g/${g.id}#me=${tokens[1]}`), 'email holds Bob\'s own link');
   assert.strictEqual((await call('GET', `/api/groups/${g.id}/me`, null, { 'x-participant-token': tokens[1] })).body.participant.name, 'Bob');
 
+  // Avatars: pick from the folder, any hex color, visible to the group.
+  const { avatars, defaultColor } = (await call('GET', '/api/avatars')).body;
+  assert.ok(avatars.length > 0 && avatars.every((f) => /\.(svg|png|jpe?g|gif|webp)$/i.test(f)));
+  assert.strictEqual(pub.members[0].avatar, null);
+  assert.strictEqual(pub.members[0].avatarColor, defaultColor);
+  const setAvatar = (body, tok = tokens[2]) => call('PUT', `/api/groups/${g.id}/me/avatar`, body, { 'x-participant-token': tok });
+  assert.deepStrictEqual((await setAvatar({ avatar: avatars[0], color: '#AA3366' })).body, { avatar: avatars[0], avatarColor: '#aa3366' });
+  assert.strictEqual((await setAvatar({ avatar: '../../server.js', color: '#aa3366' })).status, 400);
+  assert.strictEqual((await setAvatar({ avatar: avatars[0], color: 'red' })).status, 400);
+  assert.strictEqual((await setAvatar({ avatar: avatars[0], color: '#aa3366' }, 'wrong')).status, 404);
+  const catPub = (await call('GET', `/api/groups/${g.id}`)).body.members.find((m) => m.name === 'Cat');
+  assert.deepStrictEqual([catPub.avatar, catPub.avatarColor], [avatars[0], '#aa3366']);
+  assert.deepStrictEqual((await setAvatar({ avatar: null, color: '#123456' })).body, { avatar: null, avatarColor: '#123456' }, 'back to initials');
+
   const edit = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com', wishlist: ['a', 'b'], message: '  Thank you!\r\nLove, Ann ' }, { 'x-participant-token': tokens[0] });
   assert.deepStrictEqual(edit.body.participant.wishlist, ['a', 'b']);
   assert.strictEqual(edit.body.participant.message, 'Thank you!\nLove, Ann');

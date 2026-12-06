@@ -523,6 +523,166 @@ ul.checks label.disabled {
   cursor: not-allowed;
 }
 
+/* Avatars: a chosen image on a chosen color (inline style), or initials */
+.avatar {
+  overflow: hidden;
+}
+
+.avatar img {
+  width: 66%;
+  height: 66%;
+  -o-object-fit: contain;
+     object-fit: contain;
+  display: block;
+}
+
+button.avatar-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  -webkit-box-flex: 0;
+      -ms-flex: none;
+          flex: none;
+  -webkit-transition: -webkit-transform 0.15s, -webkit-box-shadow 0.15s;
+  transition: -webkit-transform 0.15s, -webkit-box-shadow 0.15s;
+  transition: transform 0.15s, box-shadow 0.15s;
+  transition: transform 0.15s, box-shadow 0.15s, -webkit-transform 0.15s, -webkit-box-shadow 0.15s;
+}
+
+button.avatar-btn:hover, button.avatar-btn:focus-visible {
+  background: none;
+  -webkit-transform: scale(1.12);
+          transform: scale(1.12);
+  -webkit-box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--green);
+          box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--green);
+  outline: none;
+}
+
+.avatar-dialog {
+  width: min(480px, 100vw - 32px);
+  max-height: calc(100vh - 32px);
+  border: 0;
+  border-radius: 14px;
+  padding: 22px;
+  -webkit-box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+          box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+
+.avatar-dialog::-ms-backdrop {
+  background: rgba(30, 20, 10, 0.45);
+}
+
+.avatar-dialog::backdrop {
+  background: rgba(30, 20, 10, 0.45);
+}
+
+.avatar-dialog h2 {
+  margin: 0 0 14px;
+  font-size: 1.25rem;
+}
+
+.avatar-preview-row {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-align: center;
+      -ms-flex-align: center;
+          align-items: center;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+.avatar.avatar-lg {
+  width: 72px;
+  height: 72px;
+  -webkit-box-flex: 0;
+      -ms-flex: none;
+          flex: none;
+  border-radius: 50%;
+  display: -ms-grid;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.5rem;
+}
+
+.color-field {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-align: center;
+      -ms-flex-align: center;
+          align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.color-field input[type=color] {
+  width: 44px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid #cfc6b8;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.avatar-grid {
+  display: -ms-grid;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+button.avatar-option {
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  display: -ms-grid;
+  display: grid;
+  place-items: center;
+}
+
+.avatar-option .avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: -ms-grid;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+button.avatar-option:hover {
+  background: none;
+  border-color: var(--line);
+}
+
+button.avatar-option[aria-checked=true] {
+  border-color: var(--green);
+}
+
+.dialog-actions {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-pack: end;
+      -ms-flex-pack: end;
+          justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 @media (max-width: 760px) {
   .layout {
     -ms-grid-columns: 1fr;

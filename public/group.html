@@ -97,8 +97,28 @@
     <h2>Who's in <span class="badge" id="member-count">0</span></h2>
     <ul class="members" id="members"></ul>
     <p class="hint" id="no-members" style="margin-bottom:0">Nobody has joined yet. Be the first!</p>
+    <p class="hint hidden" id="avatar-tip" style="margin-bottom:0">Tip: click your picture to change it.</p>
   </aside>
   </div>
+
+  <dialog id="avatar-dialog" class="avatar-dialog" aria-labelledby="avatar-dialog-title">
+    <form method="dialog" id="avatar-form">
+      <h2 id="avatar-dialog-title">Choose your avatar</h2>
+      <div class="avatar-preview-row">
+        <span class="avatar avatar-lg" id="avatar-preview"></span>
+        <label class="color-field">
+          <span>Background color</span>
+          <input type="color" id="avatar-color">
+        </label>
+      </div>
+      <div class="avatar-grid" id="avatar-grid" role="radiogroup" aria-label="Avatars"></div>
+      <div id="avatar-msg" class="msg"></div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" id="avatar-cancel">Cancel</button>
+        <button type="submit" class="green" id="avatar-save">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <footer>Group ID: <strong id="footer-id"></strong> · <a href="/">Home</a></footer>
 </main>
@@ -122,6 +142,84 @@
     return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
   }
 
+  // A round portrait: the chosen image on the chosen color, or initials if none.
+  function makeAvatar(name, file, color, el = document.createElement('span')) {
+    el.className = el.className.includes('avatar') ? el.className : 'avatar';
+    el.style.background = color || '';
+    el.replaceChildren();
+    if (file) {
+      const img = document.createElement('img');
+      img.src = `/images/avatars/${encodeURIComponent(file)}`;
+      img.alt = '';
+      el.append(img);
+    } else {
+      el.textContent = initials(name);
+    }
+    return el;
+  }
+
+  // ----- avatar picker -----
+  let avatarList = null; // loaded the first time the picker opens
+  let defaultAvatarColor = '#1d6b3a';
+  const picked = { name: '', file: null, color: '' };
+
+  function renderAvatarPicker() {
+    makeAvatar(picked.name, picked.file, picked.color, $('#avatar-preview'));
+    const grid = $('#avatar-grid');
+    grid.replaceChildren();
+    for (const file of [null, ...avatarList]) {
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'avatar-option';
+      opt.setAttribute('role', 'radio');
+      opt.setAttribute('aria-checked', String(file === picked.file));
+      opt.title = file ? file.replace(/^icon-|\.\w+$/g, '').replace(/-/g, ' ') : 'My initials';
+      opt.setAttribute('aria-label', opt.title);
+      opt.append(makeAvatar(picked.name, file, picked.color));
+      opt.addEventListener('click', () => { picked.file = file; renderAvatarPicker(); });
+      grid.append(opt);
+    }
+  }
+
+  async function openAvatarPicker(m) {
+    showMsg($('#avatar-msg'), '');
+    if (!avatarList) {
+      try {
+        const r = await api('GET', '/api/avatars');
+        avatarList = r.avatars;
+        defaultAvatarColor = r.defaultColor;
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+    }
+    Object.assign(picked, { name: m.name, file: m.avatar, color: m.avatarColor || defaultAvatarColor });
+    $('#avatar-color').value = picked.color;
+    renderAvatarPicker();
+    $('#avatar-dialog').showModal();
+  }
+
+  $('#avatar-color').addEventListener('input', (e) => {
+    picked.color = e.target.value;
+    // Recolor in place so the grid doesn't rebuild on every drag of the picker.
+    for (const el of document.querySelectorAll('#avatar-dialog .avatar')) el.style.background = picked.color;
+  });
+  $('#avatar-cancel').addEventListener('click', () => $('#avatar-dialog').close());
+  $('#avatar-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#avatar-save');
+    btn.disabled = true;
+    try {
+      await api('PUT', `/api/groups/${groupId}/me/avatar`, { avatar: picked.file, color: picked.color },
+        { 'x-participant-token': saved.myToken(groupId) });
+      $('#avatar-dialog').close();
+      refreshGroup();
+    } catch (err) {
+      showMsg($('#avatar-msg'), err.message);
+    }
+    btn.disabled = false;
+  });
+
   function renderGroup(group) {
     $('#group-title').textContent = `${group.name} · ${group.participantCount} joined`;
     document.title = `Secret Santa — ${group.name}`;
@@ -134,9 +232,18 @@
     for (const m of group.members) {
       const li = document.createElement('li');
       if (m.id === myId) li.className = 'me';
-      const avatar = document.createElement('span');
-      avatar.className = 'avatar';
-      avatar.textContent = initials(m.name);
+      let avatar = makeAvatar(m.name, m.avatar, m.avatarColor);
+      if (m.id === myId) {
+        // Your own portrait is a button that opens the avatar picker.
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'avatar-btn';
+        btn.title = 'Change your avatar';
+        btn.setAttribute('aria-label', 'Change your avatar');
+        btn.append(avatar);
+        btn.addEventListener('click', () => openAvatarPicker(m));
+        avatar = btn;
+      }
       const name = document.createElement('span');
       name.textContent = m.name;
       li.append(avatar, name);
@@ -148,6 +255,7 @@
       }
       ul.append(li);
     }
+    $('#avatar-tip').classList.toggle('hidden', !group.members.some((m) => m.id === myId));
     $('#members-card').classList.remove('hidden');
     currentGroup = group;
     renderExclusions();
