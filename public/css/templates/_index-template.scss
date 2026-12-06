@@ -1,0 +1,15 @@
+@use "../helpers" as *;
+
+section.footer {
+   text-align: center;
+   margin-top: 40px;
+   a {
+      font-weight: bold;
+      color: $red;
+      text-decoration: none;
+      transition: all .2s ease;
+      &:hover {
+         color: $blue;
+      }
+   }
+}

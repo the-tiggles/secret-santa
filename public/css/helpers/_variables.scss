@@ -1,0 +1,74 @@
+/* Variables
+----------------------------------------------------------------- */
+
+// @use 'functions' as *;
+
+// Colors
+$white: #ffffff;
+$black: #2A2928;
+$grey_med: #CAC9C8;
+$grey_light: #EAE9E8;
+$blue: #3858e9;
+$system_green: #87b812;
+$system_orange: #f37009;
+$system_red: #d81b09;
+
+$gold: #DBBD67;
+$orange: #F25C05;
+$red: #b3202a;
+$gray: #F2F2F2;
+$gray2: #7D7D7D;
+$blue: #005396;
+$blue2: #002A4D;
+
+$colors: ("blue": $blue);
+
+// Grid
+$bpxs: 420;
+$bpsm: 767;
+$bpmd: 1024;
+$bpml: 1280;
+$bplg: 1440;
+$bpxl: 1600;
+
+$S:     767px;   
+$M:     768px;     
+$L:     1024px;  
+$XL:    1440px;   
+
+@mixin MQ($canvas) {
+    @if $canvas == S { @media only screen and (max-width: $S) { @content; } }
+    @else if $canvas == M { @media only screen and (min-width: $M) { @content; } }
+    @else if $canvas == L { @media only screen and (min-width: $L) { @content; } }
+    @else if $canvas == XL { @media only screen and (min-width: $XL) { @content; } }
+}
+
+$bgu: calc(100 / 14);
+
+// Transitions
+$transition-duration-s: 1s;
+$transition-duration-m: 0.5s;
+$transition-duration-f: 0.25s;
+
+// Fonts
+// $headerFont: 'DM Sans', sans-serif;
+// $bodyFont: 'DM Sans', sans-serif;
+
+// $headerFont: "Mulish", sans-serif;
+// $bodyFont: "Lato", sans-serif;
+
+$regWeight: 400;
+$boldWeight: 700;
+
+// Type Scales
+$fontSizeH1: clamp-min-max(5.6, 6.4, $bpxs, $bplg);
+$fontSizeH2: clamp-min-max(4.0, 4.8, $bpxs, $bplg);
+$fontSizeH3: clamp-min-max(3.2, 4.0, $bpxs, $bplg);
+$fontSizeH4: clamp-min-max(2.4, 2.8, $bpxs, $bplg);
+$fontSizeH5: clamp-min-max(1.8, 2.2, $bpxs, $bplg);
+$fontSizeH6: clamp-min-max(1.6, 1.8, $bpxs, $bplg);
+$fontSizeP:  clamp-min-max(1.6, 1.8, $bpxs, $bplg);
+
+.color-orange {
+   color: $orange;
+}
