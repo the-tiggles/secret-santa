@@ -49,6 +49,7 @@ async function sendAssignment({ group, giver, receiver }) {
           : `<p>${escapeHtml(receiver.name)} didn't add any gift ideas — get creative!</p>`
       }
       <p><em>Remember: keep it a secret!</em></p>
+      <img src="https://static.klipy.com/ii/39f2394ae36df6e199be9eb7c9fa1012/db/d4/LalmaqnQ.gif" alt="Shh, it's a secret!" width="472" style="display:block;width:100%;max-width:472px;height:auto;border:0;border-radius:8px;margin:16px auto 0">
     </div>`;
 
   const message = { to: giver.email, toName: giver.name, subject: `🎁 Your Secret Santa match for ${group.name}`, text, html };
