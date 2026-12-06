@@ -22,14 +22,17 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-async function sendAssignment({ group, giver, receiver }) {
+// changed: true when someone joined late and this person's match was handed to them.
+async function sendAssignment({ group, giver, receiver, changed = false }) {
   const items = receiver.wishlist || [];
   const text = [
     `Hi ${giver.name},`,
     '',
-    `The names have been drawn for "${group.name}" (group ${group.id}).`,
+    changed
+      ? `Change of plans for "${group.name}" (group ${group.id}): someone new joined, so your match has changed. Please ignore your earlier email.`
+      : `The names have been drawn for "${group.name}" (group ${group.id}).`,
     '',
-    `You are the Secret Santa for: ${receiver.name}`,
+    `You are ${changed ? 'now ' : ''}the Secret Santa for: ${receiver.name}`,
     '',
     items.length ? `${receiver.name}'s gift ideas:` : `${receiver.name} didn't add any gift ideas — get creative!`,
     ...items.map((i) => `  • ${i}`),
@@ -41,10 +44,14 @@ async function sendAssignment({ group, giver, receiver }) {
 
   const html = `
     <div style="font-family:Georgia,serif;max-width:520px;margin:auto;padding:24px;border:2px solid #b3202a;border-radius:12px">
-      <h2 style="color:#b3202a;margin-top:0">🎅 Your Secret Santa draw</h2>
+      <h2 style="color:#b3202a;margin-top:0">🎅 ${changed ? 'Your Secret Santa match has changed' : 'Your Secret Santa draw'}</h2>
       <p>Hi ${escapeHtml(giver.name)},</p>
-      <p>The names have been drawn for <strong>${escapeHtml(group.name)}</strong> (group ${escapeHtml(group.id)}).</p>
-      <p style="font-size:1.3em">You are the Secret Santa for <strong style="color:#1d6b3a">${escapeHtml(receiver.name)}</strong>!</p>
+      ${
+        changed
+          ? `<p style="background:#fdf3e1;border-left:4px solid #b3202a;padding:10px 14px;border-radius:6px"><strong>Change of plans!</strong> Someone new joined <strong>${escapeHtml(group.name)}</strong> (group ${escapeHtml(group.id)}), so your match has changed. Please ignore your earlier email.</p>`
+          : `<p>The names have been drawn for <strong>${escapeHtml(group.name)}</strong> (group ${escapeHtml(group.id)}).</p>`
+      }
+      <p style="font-size:1.3em">You are ${changed ? 'now ' : ''}the Secret Santa for <strong style="color:#1d6b3a">${escapeHtml(receiver.name)}</strong>!</p>
       ${
         items.length
           ? `<p>${escapeHtml(receiver.name)}'s gift ideas:</p><ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`
@@ -64,7 +71,7 @@ async function sendAssignment({ group, giver, receiver }) {
       <img src="https://static.klipy.com/ii/39f2394ae36df6e199be9eb7c9fa1012/db/d4/LalmaqnQ.gif" alt="Shh, it's a secret!" width="472" style="display:block;width:100%;max-width:472px;height:auto;border:0;border-radius:8px;margin:16px auto 0">
     </div>`;
 
-  return deliver({ to: giver.email, toName: giver.name, subject: `🎁 Your Secret Santa match for ${group.name}`, text, html });
+  return deliver({ to: giver.email, toName: giver.name, subject: changed ? `🔄 Your Secret Santa match for ${group.name} has changed` : `🎁 Your Secret Santa match for ${group.name}`, text, html });
 }
 
 // The person's private link back to their entry, for editing from any device.

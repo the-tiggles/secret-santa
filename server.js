@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const store = require('./src/store');
-const { drawNames, ImpossibleDrawError } = require('./src/draw');
+const { drawNames, addToDraw, ImpossibleDrawError } = require('./src/draw');
 const { sendAssignment, sendPersonalLink, emailMode } = require('./src/mailer');
 
 const app = express();
@@ -96,11 +96,11 @@ function removeParticipant(group, id) {
 }
 
 function publicGroup(g) {
-  return { id: g.id, name: g.name, budget: g.budget || '', exclusionsEnabled: Boolean(g.exclusionsEnabled), drawn: Boolean(g.drawnAt), participantCount: g.participants.length };
+  return { id: g.id, name: g.name, budget: g.budget || '', exclusionsEnabled: Boolean(g.exclusionsEnabled), drawn: Boolean(g.drawnAt), reopened: Boolean(g.reopenedAt), participantCount: g.participants.length };
 }
 
 function ownView(p) {
-  return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist, message: p.message || '', exclusions: p.exclusions || [] };
+  return { id: p.id, name: p.name, email: p.email, wishlist: p.wishlist, message: p.message || '', exclusions: p.exclusions || [], inDraw: Boolean(p.assignedTo) };
 }
 
 // Origin used in emailed links. PUBLIC_URL overrides it, e.g. for a custom domain.
@@ -110,6 +110,12 @@ function siteOrigin(req) {
 
 // The token goes after # so browsers never send it to the server or log it.
 const personalLink = (req, group, p) => `${siteOrigin(req)}/g/${group.id}#me=${p.token}`;
+
+// After the draw, entries are locked, except for people who joined while the
+// organizer reopened the group and who haven't been added to the draw yet.
+function isLocked(group, p) {
+  return Boolean(group.drawnAt) && (!group.reopenedAt || Boolean(p.assignedTo));
+}
 
 const NOT_FOUND = 'Group not found. Check the ID and try again.';
 
@@ -187,7 +193,7 @@ app.get('/api/groups/:id', withGroup, (req, res) => {
 app.post('/api/groups/:id/participants', async (req, res) => {
   const { exclusions, ...data } = requireValid(req.body || {});
   const participant = await mutate(req, (group) => {
-    if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
+    if (group.drawnAt && !group.reopenedAt) throw new HttpError(409, 'Names have already been drawn for this group.');
     if (group.participants.some((p) => p.email === data.email)) {
       throw new HttpError(409, 'That email has already joined this group. Use "Email me my link" to get back to your entry.');
     }
@@ -258,7 +264,7 @@ app.put('/api/groups/:id/me', async (req, res) => {
   const { exclusions, ...data } = requireValid(req.body || {});
   const me = await mutate(req, (group) => {
     const me = requireMe(group, req);
-    if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn — entries are locked.');
+    if (isLocked(group, me)) throw new HttpError(409, 'Names have already been drawn — entries are locked.');
     if (group.participants.some((p) => p !== me && p.email === data.email)) {
       throw new HttpError(409, 'Someone else in this group already uses that email.');
     }
@@ -272,7 +278,7 @@ app.put('/api/groups/:id/me', async (req, res) => {
 app.delete('/api/groups/:id/me', async (req, res) => {
   await mutate(req, (group) => {
     const me = requireMe(group, req);
-    if (group.drawnAt) throw new HttpError(409, 'Names have already been drawn — you can no longer leave.');
+    if (isLocked(group, me)) throw new HttpError(409, 'Names have already been drawn — you can no longer leave.');
     removeParticipant(group, me.id);
     return true;
   });
@@ -286,6 +292,7 @@ app.get('/api/groups/:id/admin', withGroup, requireAdmin, (req, res) => {
   res.json({
     ...publicGroup(g),
     drawnAt: g.drawnAt,
+    reopenedAt: g.reopenedAt || null,
     emailConfigured: emailMode !== 'console',
     // Deliberately excludes who drew whom, so the organizer can play too.
     participants: g.participants.map((p) => ({
@@ -296,6 +303,8 @@ app.get('/api/groups/:id/admin', withGroup, requireAdmin, (req, res) => {
       // A count only: who someone excluded stays private, even from the organizer.
       exclusionCount: (p.exclusions || []).length,
       emailSent: p.emailSent,
+      // Joined while the group was reopened, not yet added to the draw.
+      pending: Boolean(g.drawnAt) && !p.assignedTo,
     })),
   });
 });
@@ -326,8 +335,9 @@ app.put('/api/groups/:id/exclusions', withGroup, requireAdmin, async (req, res) 
 
 app.delete('/api/groups/:id/participants/:pid', withGroup, requireAdmin, async (req, res) => {
   await mutate(req, (g) => {
-    if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn.');
-    if (!g.participants.some((p) => p.id === req.params.pid)) throw new HttpError(404, 'Participant not found.');
+    const target = g.participants.find((p) => p.id === req.params.pid);
+    if (!target) throw new HttpError(404, 'Participant not found.');
+    if (isLocked(g, target)) throw new HttpError(409, 'Names have already been drawn.');
     removeParticipant(g, req.params.pid);
     return true;
   });
@@ -346,12 +356,15 @@ async function sendPending(groupId) {
     const failed = [];
     let sent = 0;
     for (const giver of group.participants) {
-      if (giver.emailSent) continue;
+      if (giver.emailSent || !giver.assignedTo) continue; // unassigned: joined while reopened
       try {
-        await sendAssignment({ group, giver, receiver: byId.get(giver.assignedTo) });
+        await sendAssignment({ group, giver, receiver: byId.get(giver.assignedTo), changed: Boolean(giver.matchChanged) });
         await store.update(groupId, (g) => {
           const p = g.participants.find((x) => x.id === giver.id);
-          if (p) p.emailSent = true;
+          if (p) {
+            p.emailSent = true;
+            delete p.matchChanged;
+          }
           return true;
         });
         sent++;
@@ -371,12 +384,9 @@ app.post('/api/groups/:id/draw', withGroup, requireAdmin, async (req, res) => {
   await mutate(req, (g) => {
     if (g.drawnAt) throw new HttpError(409, 'Names have already been drawn for this group.');
     if (g.participants.length < 2) throw new HttpError(400, 'You need at least 2 participants to draw names.');
-    const exclusions = new Map(
-      g.exclusionsEnabled ? g.participants.map((p) => [p.id, new Set(p.exclusions || [])]) : []
-    );
     let pairs;
     try {
-      pairs = drawNames(g.participants.map((p) => p.id), exclusions);
+      pairs = drawNames(g.participants.map((p) => p.id), exclusionMap(g));
     } catch (err) {
       if (!(err instanceof ImpossibleDrawError)) throw err;
       throw new HttpError(400, "The exclusions people chose make a fair draw impossible: there's no way to give everyone someone to buy for. Ask people to loosen their exclusions, or turn exclusions off.");
@@ -390,6 +400,51 @@ app.post('/api/groups/:id/draw', withGroup, requireAdmin, async (req, res) => {
   });
   const { sent, failed } = await sendPending(req.group.id);
   res.json({ ok: true, sent, failed });
+});
+
+const exclusionMap = (g) =>
+  new Map(g.exclusionsEnabled ? g.participants.map((p) => [p.id, new Set(p.exclusions || [])]) : []);
+
+// Let more people join after the draw. Existing matches are kept and locked.
+app.post('/api/groups/:id/reopen', withGroup, requireAdmin, async (req, res) => {
+  await mutate(req, (g) => {
+    if (!g.drawnAt) throw new HttpError(400, 'Names have not been drawn yet, so the group is still open.');
+    if (g.reopenedAt) throw new HttpError(409, 'The group is already open.');
+    g.reopenedAt = new Date().toISOString();
+    return true;
+  });
+  res.json({ ok: true });
+});
+
+// Close the group again, slotting anyone who joined into the existing draw. Each
+// newcomer takes over one existing match (A -> B becomes A -> new -> B), so only
+// the newcomers and the people whose match changed are emailed.
+app.post('/api/groups/:id/close', withGroup, requireAdmin, async (req, res) => {
+  const added = await mutate(req, (g) => {
+    if (!g.reopenedAt) throw new HttpError(409, "The group isn't open.");
+    const newcomers = g.participants.filter((p) => !p.assignedTo);
+    if (newcomers.length) {
+      const current = new Map(g.participants.filter((p) => p.assignedTo).map((p) => [p.id, p.assignedTo]));
+      let result;
+      try {
+        result = addToDraw(current, newcomers.map((p) => p.id), exclusionMap(g));
+      } catch (err) {
+        if (!(err instanceof ImpossibleDrawError)) throw err;
+        throw new HttpError(400, "The new people's exclusions leave nowhere to fit them into the draw. Ask them to loosen their exclusions, or remove them.");
+      }
+      for (const p of g.participants) {
+        const to = result.pairs.get(p.id);
+        if (to === p.assignedTo) continue;
+        p.assignedTo = to;
+        p.emailSent = false;
+        if (result.changed.has(p.id)) p.matchChanged = true;
+      }
+    }
+    g.reopenedAt = null;
+    return newcomers.length;
+  });
+  const { sent, failed } = await sendPending(req.group.id);
+  res.json({ ok: true, added, sent, failed });
 });
 
 // Retry emails that failed during the draw.

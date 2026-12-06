@@ -61,4 +61,32 @@ function matchWithExclusions(ids, exclusions) {
   return new Map([...giverOf].map(([r, g]) => [g, r]));
 }
 
-module.exports = { drawNames, shuffle, ImpossibleDrawError };
+/**
+ * Slots latecomers into an existing draw with as little disruption as possible.
+ * For each newcomer N, pick a random existing match A -> B and make it A -> N -> B:
+ * N buys for B, and only A's match changes. Everyone else keeps their person.
+ *
+ * pairs: Map giverId -> receiverId (the current draw; not modified)
+ * newIds: ids of people who joined after the draw
+ * exclusions: Map giverId -> Set of receiverIds they must not draw
+ *
+ * Returns { pairs, changed }: the new full Map, and the existing givers whose match
+ * changed. Throws ImpossibleDrawError if exclusions leave nowhere to put someone.
+ */
+function addToDraw(pairs, newIds, exclusions = new Map()) {
+  const result = new Map(pairs);
+  const changed = new Set();
+  const isNew = new Set(newIds);
+  const blocked = (giver, receiver) => exclusions.get(giver)?.has(receiver);
+  for (const n of shuffle(newIds)) {
+    const slots = [...result].filter(([a, b]) => !blocked(a, n) && !blocked(n, b));
+    if (!slots.length) throw new ImpossibleDrawError('No place to add this person with these exclusions.');
+    const [a, b] = slots[crypto.randomInt(slots.length)];
+    result.set(a, n);
+    result.set(n, b);
+    if (!isNew.has(a)) changed.add(a);
+  }
+  return { pairs: result, changed };
+}
+
+module.exports = { drawNames, addToDraw, shuffle, ImpossibleDrawError };

@@ -8,7 +8,7 @@ process.env.DATA_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ss-')),
 delete process.env.SMTP_HOST;
 delete process.env.BREVO_API_KEY;
 
-const { drawNames, ImpossibleDrawError } = require('../src/draw');
+const { drawNames, addToDraw, ImpossibleDrawError } = require('../src/draw');
 const app = require('../server');
 
 test('nobody draws themselves, everyone gives and receives exactly once', () => {
@@ -116,6 +116,86 @@ test('exclusions through the API', async (t) => {
   const ok = await call('POST', `/api/groups/${g.id}/draw`, null, admin);
   assert.deepStrictEqual(ok.body, { ok: true, sent: 3, failed: [] });
   assert.strictEqual((await call('PUT', `/api/groups/${g.id}/exclusions`, { enabled: true }, admin)).status, 409);
+});
+
+test('addToDraw slots newcomers in, changing one existing match each', () => {
+  for (let run = 0; run < 200; run++) {
+    const before = drawNames(['a', 'b', 'c', 'd']);
+    const ex = new Map([['x', new Set(['a'])]]);
+    const { pairs, changed } = addToDraw(before, ['x', 'y'], ex);
+    assert.strictEqual(pairs.size, 6);
+    assert.strictEqual(new Set(pairs.values()).size, 6, 'everyone receives exactly once');
+    for (const [g, r] of pairs) {
+      assert.notStrictEqual(g, r);
+      assert.ok(!ex.get(g)?.has(r));
+    }
+    const moved = [...before].filter(([g, r]) => pairs.get(g) !== r).map(([g]) => g);
+    assert.deepStrictEqual(moved.sort(), [...changed].sort(), 'only reported givers changed');
+    assert.ok(changed.size >= 1 && changed.size <= 2);
+  }
+  // Newcomer excludes everyone who could be their receiver: impossible.
+  assert.throws(() => addToDraw(new Map([['a', 'b'], ['b', 'a']]), ['x'], new Map([['x', new Set(['a', 'b'])]])), ImpossibleDrawError);
+});
+
+test('reopening a drawn group for late joiners', async (t) => {
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, url, body, headers = {}) => {
+    const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  const log = t.mock.method(console, 'log', () => {});
+  const mailsSince = (n) => log.mock.calls.slice(n).map((c) => c.arguments[0]).filter((m) => m.startsWith('[dev mail]'));
+
+  const g = (await call('POST', '/api/groups', { name: 'Late' })).body;
+  const admin = { 'x-admin-key': g.adminKey };
+  const join = async (name) => (await call('POST', `/api/groups/${g.id}/participants`, { name, email: `${name}@x.com` })).body;
+  const ann = await join('Ann');
+  await join('Bob');
+  await join('Cat');
+  assert.strictEqual((await call('POST', `/api/groups/${g.id}/reopen`, null, admin)).status, 400, 'not drawn yet');
+  await call('POST', `/api/groups/${g.id}/draw`, null, admin);
+  assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Dan', email: 'dan@x.com' })).status, 409);
+
+  assert.strictEqual((await call('POST', `/api/groups/${g.id}/reopen`)).status, 403);
+  assert.strictEqual((await call('POST', `/api/groups/${g.id}/reopen`, null, admin)).status, 200);
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}`)).body.reopened, true);
+
+  const dan = await join('Dan');
+  assert.strictEqual(dan.participant.inDraw, false);
+  // Existing members stay locked; the newcomer can edit.
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/me`, { name: 'Ann', email: 'ann@x.com' }, { 'x-participant-token': ann.token })).status, 409);
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/me`, { name: 'Dan', email: 'dan@x.com', wishlist: ['jam'] }, { 'x-participant-token': dan.token })).status, 200);
+  // Retrying emails while reopened must not try to email the unassigned newcomer.
+  assert.deepStrictEqual((await call('POST', `/api/groups/${g.id}/resend`, null, admin)).body, { ok: true, sent: 0, failed: [] });
+
+  const dash = (await call('GET', `/api/groups/${g.id}/admin`, null, admin)).body;
+  assert.deepStrictEqual(dash.participants.map((p) => p.pending), [false, false, false, true]);
+  const eve = await join('Eve');
+  assert.strictEqual((await call('DELETE', `/api/groups/${g.id}/participants/${eve.participant.id}`, null, admin)).status, 204, 'newcomers can be removed');
+  assert.strictEqual((await call('DELETE', `/api/groups/${g.id}/participants/${ann.participant.id}`, null, admin)).status, 409, 'matched people cannot');
+
+  const before = log.mock.calls.length;
+  const closed = await call('POST', `/api/groups/${g.id}/close`, null, admin);
+  assert.deepStrictEqual(closed.body, { ok: true, added: 1, sent: 2, failed: [] });
+  const mails = mailsSince(before);
+  assert.strictEqual(mails.length, 2, 'only the newcomer and the person whose match changed');
+  assert.ok(mails.some((m) => m.includes('To: dan@x.com') && m.includes('You are the Secret Santa for:')));
+  assert.ok(mails.some((m) => !m.includes('To: dan@x.com') && m.includes('You are now the Secret Santa for: Dan') && m.includes('Change of plans')));
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}`)).body.reopened, false);
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}/me`, null, { 'x-participant-token': dan.token })).body.participant.inDraw, true);
+  assert.strictEqual((await call('POST', `/api/groups/${g.id}/participants`, { name: 'Fay', email: 'fay@x.com' })).status, 409, 'closed again');
+
+  // Reopen and close with nobody new: nothing changes, nobody emailed.
+  await call('POST', `/api/groups/${g.id}/reopen`, null, admin);
+  const quiet = await call('POST', `/api/groups/${g.id}/close`, null, admin);
+  assert.deepStrictEqual(quiet.body, { ok: true, added: 0, sent: 0, failed: [] });
+
+  // A later "resend all" sends normal emails, not "changed" ones.
+  const before2 = log.mock.calls.length;
+  await call('POST', `/api/groups/${g.id}/resend`, { all: true }, admin);
+  assert.ok(mailsSince(before2).every((m) => !m.includes('Change of plans')));
 });
 
 test('full flow: create, join, edit, draw', async (t) => {

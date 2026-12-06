@@ -468,7 +468,9 @@
     // Pick up new members when the person comes back to this tab.
     window.addEventListener('focus', refreshGroup);
 
-    if (group.drawn) {
+    // After the draw the form stays available only while the organizer has reopened
+    // the group, and only to people who aren't already in the draw.
+    if (group.drawn && (!group.reopened || me?.inDraw)) {
       $('#drawn-card').classList.remove('hidden');
       return;
     }

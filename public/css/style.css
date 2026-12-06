@@ -280,6 +280,19 @@ ul.people .meta {
   font-weight: 600;
 }
 
+ul.people .actions {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-align: center;
+      -ms-flex-align: center;
+          align-items: center;
+  gap: 6px;
+  -webkit-box-flex: 0;
+      -ms-flex: none;
+          flex: none;
+}
+
 .badge.red {
   background: #fdecec;
   color: var(--red-dark);

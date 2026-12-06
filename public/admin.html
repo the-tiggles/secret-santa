@@ -69,6 +69,8 @@
       <button type="button" class="full" id="draw-btn">🎲 Start the draw</button>
       <button type="button" class="full secondary hidden" id="resend-btn">Retry failed emails</button>
       <button type="button" class="full secondary hidden" id="resend-all-btn">Resend all emails</button>
+      <button type="button" class="full secondary hidden" id="reopen-btn">Reopen group for late joiners</button>
+      <button type="button" class="full green hidden" id="close-btn">Close group</button>
       <div id="draw-msg" class="msg"></div>
     </section>
   </div>
@@ -86,6 +88,20 @@
   }
   const adminKey = saved.adminKey(groupId);
   const auth = { 'x-admin-key': adminKey || '' };
+
+  function removeButton(p) {
+    const rm = document.createElement('button');
+    rm.className = 'link';
+    rm.textContent = 'Remove';
+    rm.addEventListener('click', async () => {
+      if (!confirm(`Remove ${p.name} from the group?`)) return;
+      try {
+        await api('DELETE', `/api/groups/${groupId}/participants/${p.id}`, null, auth);
+        load();
+      } catch (err) { showMsg($('#draw-msg'), err.message); }
+    });
+    return rm;
+  }
 
   function render(g) {
     $('#group-title').textContent = `${g.name} · Organizer dashboard`;
@@ -117,23 +133,22 @@
       info.append(name, meta);
       li.append(info);
 
-      if (g.drawn) {
+      if (p.pending) {
+        // Joined while reopened: not in the draw yet, so they can still be removed.
+        const actions = document.createElement('span');
+        actions.className = 'actions';
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'New';
+        actions.append(badge, removeButton(p));
+        li.append(actions);
+      } else if (g.drawn) {
         const badge = document.createElement('span');
         badge.className = p.emailSent ? 'badge' : 'badge red';
         badge.textContent = p.emailSent ? 'Emailed' : 'Not sent';
         li.append(badge);
       } else {
-        const rm = document.createElement('button');
-        rm.className = 'link';
-        rm.textContent = 'Remove';
-        rm.addEventListener('click', async () => {
-          if (!confirm(`Remove ${p.name} from the group?`)) return;
-          try {
-            await api('DELETE', `/api/groups/${groupId}/participants/${p.id}`, null, auth);
-            load();
-          } catch (err) { showMsg($('#draw-msg'), err.message); }
-        });
-        li.append(rm);
+        li.append(removeButton(p));
       }
       ul.append(li);
     }
@@ -141,9 +156,22 @@
     const drawBtn = $('#draw-btn');
     if (g.drawn) {
       drawBtn.classList.add('hidden');
-      $('#draw-hint').textContent = `Names were drawn on ${new Date(g.drawnAt).toLocaleString()}.`;
-      $('#resend-btn').classList.toggle('hidden', g.participants.every((p) => p.emailSent));
-      $('#resend-all-btn').classList.remove('hidden');
+      const newcomers = g.participants.filter((p) => p.pending).length;
+      const drawnOn = `Names were drawn on ${new Date(g.drawnAt).toLocaleString()}.`;
+      $('#draw-hint').textContent = g.reopened
+        ? `${drawnOn} The group is open again: share the invite link with anyone joining late. Everyone already in keeps their match. When you close the group, each new person is slotted into the draw, and only they and the one person whose match changes for each are emailed.`
+        : drawnOn;
+      // Retrying and resending are for the existing draw; hide them while people are joining.
+      $('#resend-btn').classList.toggle('hidden', g.reopened || g.participants.every((p) => p.emailSent || p.pending));
+      $('#resend-all-btn').classList.toggle('hidden', g.reopened);
+      $('#reopen-btn').classList.toggle('hidden', g.reopened);
+      const closeBtn = $('#close-btn');
+      closeBtn.classList.toggle('hidden', !g.reopened);
+      closeBtn.disabled = false;
+      closeBtn.dataset.newcomers = newcomers;
+      closeBtn.textContent = newcomers
+        ? `🎲 Add ${newcomers} new ${newcomers === 1 ? 'person' : 'people'} to the draw & close`
+        : 'Close group (nobody new yet)';
     } else {
       drawBtn.disabled = g.participants.length < 2;
       drawBtn.title = drawBtn.disabled ? 'You need at least 2 participants' : '';
@@ -159,6 +187,40 @@
       showMsg($('#load-msg'), adminKey ? err.message : 'Open this page with your private organizer link to manage the group.');
     }
   }
+
+  $('#reopen-btn').addEventListener('click', async (e) => {
+    if (!confirm('Reopen the group so more people can join? Everyone already matched keeps their match.')) return;
+    e.target.disabled = true;
+    try {
+      await api('POST', `/api/groups/${groupId}/reopen`, null, auth);
+      showMsg($('#draw-msg'), 'The group is open again. Share the invite link with anyone joining late.', 'ok');
+    } catch (err) {
+      showMsg($('#draw-msg'), err.message);
+    }
+    e.target.disabled = false;
+    load();
+  });
+
+  $('#close-btn').addEventListener('click', async (e) => {
+    const btn = e.target;
+    const n = Number(btn.dataset.newcomers);
+    if (n && !confirm(`Add ${n} new ${n === 1 ? 'person' : 'people'} to the draw and close the group? ${n === 1 ? 'They' : 'Each of them'} will take over one existing match, so ${n === 1 ? 'one person' : `${n} people`} will get an email saying their match has changed.`)) return;
+    btn.disabled = true;
+    btn.textContent = n ? 'Adding & sending emails…' : 'Closing…';
+    try {
+      const r = await api('POST', `/api/groups/${groupId}/close`, null, auth);
+      showMsg($('#draw-msg'),
+        !r.added
+          ? 'Group closed. Nobody new joined, so nothing changed.'
+          : r.failed.length
+            ? `Added ${r.added} to the draw. ${r.sent} emails sent, but these failed: ${r.failed.join(', ')}. Use "Retry failed emails".`
+            : `🎉 Added ${r.added} to the draw and sent ${r.sent} emails.`,
+        r.failed.length ? 'error' : 'ok');
+    } catch (err) {
+      showMsg($('#draw-msg'), err.message);
+    }
+    load();
+  });
 
   $('#budget-form').addEventListener('submit', async (e) => {
     e.preventDefault();
