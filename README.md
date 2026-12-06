@@ -1,5 +1,5 @@
 # secret-santa
-A little web app for Secret Santa drawings.
+A little web app for Secret Santa drawings. Check it out live here https://secret-santa-vs33.onrender.com/
 
 ## How it works
 
