@@ -166,6 +166,23 @@ ul.checks label {
 }
 ul.checks input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
 
+/* Collapsible "Advanced options" card */
+details.advanced > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  list-style: none; cursor: pointer;
+}
+details.advanced > summary::-webkit-details-marker { display: none; }
+details.advanced > summary h2 { margin: 0; }
+details.advanced > summary::after {
+  content: ''; flex: none; width: 9px; height: 9px; margin-right: 4px;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg); transition: transform 0.2s;
+}
+details.advanced[open] > summary::after { transform: rotate(-135deg); }
+details.advanced h3 { font-size: 1.05rem; margin: 22px 0 4px; }
+details.advanced h3 + .hint { margin-top: 0; }
+ul.checks label.disabled { opacity: 0.5; cursor: not-allowed; }
+
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; }
   .sidebar { position: static; }

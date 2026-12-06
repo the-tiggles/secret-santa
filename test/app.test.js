@@ -78,8 +78,14 @@ test('exclusions through the API', async (t) => {
   const cat = await join('Cat');
   const me = (who) => ({ 'x-participant-token': who.token });
   const upd = await call('PUT', `/api/groups/${g.id}/me`,
-    { name: 'Bob', email: 'bob@x.com', exclusions: [ann.participant.id, bob.participant.id, 'nobody'] }, me(bob));
-  assert.deepStrictEqual(upd.body.participant.exclusions, [ann.participant.id], 'self and unknown ids are dropped');
+    { name: 'Bob', email: 'bob@x.com', exclusions: [ann.participant.id, bob.participant.id] }, me(bob));
+  assert.deepStrictEqual(upd.body.participant.exclusions, [ann.participant.id], 'self is dropped');
+  const unknown = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Bob', email: 'bob@x.com', exclusions: [ann.participant.id, 'nobody'] }, me(bob));
+  assert.deepStrictEqual(unknown.body.participant.exclusions, [ann.participant.id], 'unknown ids are dropped');
+  const tooMany = await call('PUT', `/api/groups/${g.id}/me`,
+    { name: 'Bob', email: 'bob@x.com', exclusions: [ann.participant.id, cat.participant.id, 'x'] }, me(bob));
+  assert.strictEqual(tooMany.status, 400, 'at most 2 exclusions');
+  assert.match(tooMany.body.error, /at most 2/);
 
   // An update that doesn't send exclusions keeps them.
   const keep = await call('PUT', `/api/groups/${g.id}/me`, { name: 'Bob', email: 'bob@x.com' }, me(bob));

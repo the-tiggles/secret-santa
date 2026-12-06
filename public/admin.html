@@ -35,23 +35,25 @@
     </section>
 
     <section class="card">
-      <h2>Gift budget</h2>
+      <details class="advanced" id="advanced">
+      <summary><h2>Advanced options</h2></summary>
+
+      <h3>Gift budget</h3>
       <p class="hint">Optional. It's shown on the group page and included in everyone's match email. Leave blank for no budget.</p>
       <form id="budget-form" class="row">
         <input type="text" id="budget" maxlength="40" placeholder="e.g. $25 or £20–30">
         <button type="submit" class="secondary" id="budget-btn">Save</button>
       </form>
       <div id="budget-msg" class="msg"></div>
-    </section>
 
-    <section class="card">
-      <h2>Drawing exclusions</h2>
+      <h3>Drawing exclusions</h3>
       <label class="switch">
         <input type="checkbox" id="exclusions-toggle" role="switch">
         <span>Let people opt out of drawing certain people</span>
       </label>
-      <p class="hint" id="exclusions-hint" style="margin-bottom:0">When this is on, everyone can pick people they shouldn't be matched with, such as a partner or someone they live with. Their choices stay private: you'll only see how many each person picked.</p>
+      <p class="hint" id="exclusions-hint" style="margin-bottom:0">When this is on, everyone can pick up to 2 people they shouldn't be matched with, such as a partner or someone they live with. Their choices stay private: you'll only see how many each person picked.</p>
       <div id="exclusions-msg" class="msg"></div>
+      </details>
     </section>
 
     <section class="card">
@@ -85,7 +87,12 @@
   const adminKey = saved.adminKey(groupId);
   const auth = { 'x-admin-key': adminKey || '' };
 
+  let firstRender = true;
+
   function render(g) {
+    // Start with Advanced options open if one of them is already in use.
+    if (firstRender && (g.budget || g.exclusionsEnabled)) $('#advanced').open = true;
+    firstRender = false;
     $('#group-title').textContent = `${g.name} · Organizer dashboard`;
     $('#gid').textContent = g.id;
     $('#invite-link').value = `${location.origin}/g/${g.id}`;

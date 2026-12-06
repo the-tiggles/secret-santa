@@ -55,7 +55,7 @@
 
       <div class="hidden" id="exclusions-wrap">
         <label>People you shouldn't draw <span class="hint">(optional)</span></label>
-        <p class="hint" style="margin:0">Tick anyone you'd rather not be matched with, such as your partner. Only you can see this.</p>
+        <p class="hint" style="margin:0">Tick up to 2 people you'd rather not be matched with, such as your partner. Only you can see this.</p>
         <ul class="checks" id="exclusions"></ul>
         <p class="hint hidden" id="no-others">Nobody else has joined yet. Check back once others are in.</p>
       </div>
@@ -83,6 +83,7 @@
 <script>
   const groupId = groupIdFromPath();
   const MAX_ITEMS = 20;
+  const MAX_EXCLUSIONS = 2;
   let wishlist = [];
   let joined = false;
   let myId = null;
@@ -144,6 +145,7 @@
       box.checked = exclusions.has(m.id);
       box.addEventListener('change', () => {
         if (box.checked) exclusions.add(m.id); else exclusions.delete(m.id);
+        updateExclusionLimit();
       });
       const name = document.createElement('span');
       name.textContent = m.name;
@@ -152,6 +154,16 @@
       ul.append(li);
     }
     $('#no-others').classList.toggle('hidden', others.length > 0);
+    updateExclusionLimit();
+  }
+
+  // Once 2 people are ticked, the rest can't be ticked until one is unticked.
+  function updateExclusionLimit() {
+    const full = exclusions.size >= MAX_EXCLUSIONS;
+    for (const box of document.querySelectorAll('#exclusions input')) {
+      box.disabled = full && !box.checked;
+      box.closest('label').classList.toggle('disabled', box.disabled);
+    }
   }
 
   async function refreshGroup() {

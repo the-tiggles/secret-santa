@@ -12,7 +12,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 const MAX_ITEMS = 20;
 const MAX_ITEM_LEN = 200;
 const MAX_BUDGET_LEN = 40;
-const MAX_EXCLUSIONS = 100;
+const MAX_EXCLUSIONS = 2;
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
 
 // ---------- helpers ----------
@@ -55,8 +55,11 @@ function validateParticipant(body) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'Please enter a valid email address.' };
   // undefined = "not sent", so an update without this field leaves exclusions alone.
   const exclusions = Array.isArray(body.exclusions)
-    ? body.exclusions.filter((x) => typeof x === 'string').slice(0, MAX_EXCLUSIONS)
+    ? [...new Set(body.exclusions.filter((x) => typeof x === 'string'))]
     : undefined;
+  if (exclusions && exclusions.length > MAX_EXCLUSIONS) {
+    return { error: `You can exclude at most ${MAX_EXCLUSIONS} people.` };
+  }
   return { name, email, wishlist, exclusions };
 }
 
