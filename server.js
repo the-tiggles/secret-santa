@@ -11,6 +11,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const MAX_ITEMS = 20;
 const MAX_ITEM_LEN = 200;
+const MAX_BUDGET_LEN = 40;
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
 
 // ---------- helpers ----------
@@ -55,7 +56,7 @@ function validateParticipant(body) {
 }
 
 function publicGroup(g) {
-  return { id: g.id, name: g.name, drawn: Boolean(g.drawnAt), participantCount: g.participants.length };
+  return { id: g.id, name: g.name, budget: g.budget || '', drawn: Boolean(g.drawnAt), participantCount: g.participants.length };
 }
 
 function ownView(p) {
@@ -109,6 +110,7 @@ app.post('/api/groups', async (req, res) => {
   const group = {
     id: await newGroupId(),
     name: cleanText(req.body?.name, 100) || 'Secret Santa',
+    budget: cleanText(req.body?.budget, MAX_BUDGET_LEN),
     adminKey: token(),
     createdAt: new Date().toISOString(),
     drawnAt: null,
@@ -196,6 +198,17 @@ app.get('/api/groups/:id/admin', withGroup, requireAdmin, (req, res) => {
       emailSent: p.emailSent,
     })),
   });
+});
+
+// Set or clear the gift budget (free text, e.g. "$25" or "£20–30"). Allowed after
+// the draw too, so a corrected budget goes out with "Resend all emails".
+app.put('/api/groups/:id/budget', withGroup, requireAdmin, async (req, res) => {
+  const budget = cleanText(req.body?.budget, MAX_BUDGET_LEN);
+  await mutate(req, (g) => {
+    g.budget = budget;
+    return true;
+  });
+  res.json({ budget });
 });
 
 app.delete('/api/groups/:id/participants/:pid', withGroup, requireAdmin, async (req, res) => {

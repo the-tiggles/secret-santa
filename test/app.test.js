@@ -67,6 +67,10 @@ test('full flow: create, join, edit, draw', async (t) => {
   assert.strictEqual(dash.participants.length, 3);
   assert.ok(!JSON.stringify(dash).includes('assignedTo'), 'organizer must not see matches');
 
+  assert.strictEqual((await call('PUT', `/api/groups/${g.id}/budget`, { budget: '$25' })).status, 403);
+  assert.deepStrictEqual((await call('PUT', `/api/groups/${g.id}/budget`, { budget: '  $25 ' }, admin)).body, { budget: '$25' });
+  assert.strictEqual((await call('GET', `/api/groups/${g.id}`)).body.budget, '$25');
+
   const d = await call('POST', `/api/groups/${g.id}/draw`, null, admin);
   assert.deepStrictEqual(d.body, { ok: true, sent: 3, failed: [] });
   assert.strictEqual((await call('POST', `/api/groups/${g.id}/draw`, null, admin)).status, 409);
@@ -84,6 +88,7 @@ test('full flow: create, join, edit, draw', async (t) => {
 
   const mails = firstRound;
   assert.strictEqual(mails.length, 3);
+  assert.ok(mails.every((m) => m.includes('Gift budget: $25')), 'emails must include the budget');
   for (const name of people) {
     const mine = mails.find((m) => m.includes(`To: ${name.toLowerCase()}@x.com`));
     assert.ok(!mine.includes(`Secret Santa for: ${name}\n`), `${name} drew themselves`);

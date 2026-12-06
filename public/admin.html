@@ -35,6 +35,16 @@
     </section>
 
     <section class="card">
+      <h2>Gift budget</h2>
+      <p class="hint">Optional. It's shown on the group page and included in everyone's match email. Leave blank for no budget.</p>
+      <form id="budget-form" class="row">
+        <input type="text" id="budget" maxlength="40" placeholder="e.g. $25 or £20–30">
+        <button type="submit" class="secondary" id="budget-btn">Save</button>
+      </form>
+      <div id="budget-msg" class="msg"></div>
+    </section>
+
+    <section class="card">
       <h2>Participants <span class="badge" id="count">0</span></h2>
       <ul class="people" id="people"></ul>
       <p class="hint" id="no-people">Nobody has joined yet.</p>
@@ -70,6 +80,7 @@
     $('#gid').textContent = g.id;
     $('#invite-link').value = `${location.origin}/g/${g.id}`;
     $('#self-link').href = `/g/${g.id}`;
+    if (document.activeElement !== $('#budget')) $('#budget').value = g.budget;
     $('#count').textContent = g.participants.length;
     $('#no-people').classList.toggle('hidden', g.participants.length > 0);
     $('#smtp-warning').classList.toggle('hidden', g.emailConfigured);
@@ -129,6 +140,24 @@
       showMsg($('#load-msg'), adminKey ? err.message : 'Open this page with your private organizer link to manage the group.');
     }
   }
+
+  $('#budget-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#budget-btn');
+    btn.disabled = true;
+    try {
+      const r = await api('PUT', `/api/groups/${groupId}/budget`, { budget: $('#budget').value }, auth);
+      $('#budget').value = r.budget;
+      const drawn = !$('#resend-all-btn').classList.contains('hidden');
+      showMsg($('#budget-msg'),
+        (r.budget ? `Budget set to ${r.budget}.` : 'Budget removed.') +
+          (drawn ? ' Emails already went out — use "Resend all emails" to send the update.' : ''),
+        'ok');
+    } catch (err) {
+      showMsg($('#budget-msg'), err.message);
+    }
+    btn.disabled = false;
+  });
 
   $('#copy-invite').addEventListener('click', (e) => copyField($('#invite-link'), e.target));
 

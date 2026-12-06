@@ -39,6 +39,8 @@
     <form id="create-form">
       <label for="group-name">Group name</label>
       <input type="text" id="group-name" placeholder="The Smith Family 2026" maxlength="100">
+      <label for="group-budget">Gift budget <span class="hint">(optional)</span></label>
+      <input type="text" id="group-budget" placeholder="e.g. $25" maxlength="40">
       <button type="submit" class="full green">Create group</button>
     </form>
     <div id="create-msg" class="msg"></div>
@@ -88,7 +90,7 @@
     const btn = e.submitter;
     btn.disabled = true;
     try {
-      const g = await api('POST', '/api/groups', { name: $('#group-name').value });
+      const g = await api('POST', '/api/groups', { name: $('#group-name').value, budget: $('#group-budget').value });
       newGroupId = g.id;
       saved.setAdminKey(g.id, g.adminKey);
       $('#new-id').textContent = g.id;

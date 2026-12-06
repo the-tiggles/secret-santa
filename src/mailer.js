@@ -34,6 +34,7 @@ async function sendAssignment({ group, giver, receiver }) {
     items.length ? `${receiver.name}'s gift ideas:` : `${receiver.name} didn't add any gift ideas — get creative!`,
     ...items.map((i) => `  • ${i}`),
     '',
+    ...(group.budget ? [`Gift budget: ${group.budget}`, ''] : []),
     'Remember: keep it a secret!',
   ].join('\n');
 
@@ -47,6 +48,11 @@ async function sendAssignment({ group, giver, receiver }) {
         items.length
           ? `<p>${escapeHtml(receiver.name)}'s gift ideas:</p><ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`
           : `<p>${escapeHtml(receiver.name)} didn't add any gift ideas — get creative!</p>`
+      }
+      ${
+        group.budget
+          ? `<p style="background:#fdf3e1;border-left:4px solid #1d6b3a;padding:10px 14px;border-radius:6px">💰 <strong>Gift budget:</strong> ${escapeHtml(group.budget)}</p>`
+          : ''
       }
       <p><em>Remember: keep it a secret!</em></p>
       <img src="https://static.klipy.com/ii/39f2394ae36df6e199be9eb7c9fa1012/db/d4/LalmaqnQ.gif" alt="Shh, it's a secret!" width="472" style="display:block;width:100%;max-width:472px;height:auto;border:0;border-radius:8px;margin:16px auto 0">

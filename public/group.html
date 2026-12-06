@@ -37,6 +37,7 @@
   <section class="card hidden" id="form-card">
     <h2 id="form-heading">Join this group</h2>
     <p class="hint" id="form-hint">Whoever draws your name will get your gift ideas by email when the organizer runs the draw.</p>
+    <p class="hidden" id="budget-note">💰 Gift budget: <strong id="budget-value"></strong></p>
     <form id="me-form">
       <label for="name">Your name</label>
       <input type="text" id="name" maxlength="80" required autocomplete="name">
@@ -89,6 +90,8 @@
   function renderGroup(group) {
     $('#group-title').textContent = `${group.name} · ${group.participantCount} joined`;
     document.title = `Secret Santa — ${group.name}`;
+    $('#budget-value').textContent = group.budget;
+    $('#budget-note').classList.toggle('hidden', !group.budget);
     $('#member-count').textContent = group.members.length;
     $('#no-members').classList.toggle('hidden', group.members.length > 0);
     const ul = $('#members');
